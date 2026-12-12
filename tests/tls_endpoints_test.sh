@@ -44,7 +44,7 @@ g_line() { echo " 9:15:42.013  ${2:-Add}  40000002      11  Android_X.local.    
 # 셸 머리말: 가짜 주입 + sleep 은 "가짜 dns-sd 가 출력을 끝냈다"는 표시까지만 기다린다(부하 높을 때 뜨기 전 kill 방지)
 PRE="ADB='$T/fakeadb'; DNSSD='$T/fakednssd'; PHONE_SERIAL=SER1; DNSSD_BROWSE_SEC=3; DNSSD_QUERY_SEC=2
 PHONE_IP=192.168.0.18; PHONE_TS_IP=100.107.190.45; HOTSPOT_SSID=none; LOGF='$T/log'; LAN_IP_FILE='$T/state/lan'
-log(){ echo \"\$1\" >> \"\$LOGF\"; }; networksetup(){ :; }; route(){ :; }
+log(){ echo \"\$1\" >> \"\$LOGF\"; }; networksetup(){ :; }; route(){ cat '$T/route_out' 2>/dev/null; }
 sleep(){ local i=0; while [ ! -e '$T/done' ] && [ \$i -lt 100 ]; do command sleep 0.05; i=\$((i+1)); done; rm -f '$T/done'; }
 $run
 $fn
@@ -243,4 +243,20 @@ ed "주소가 같으면 IP 변경이 아니라 재접속으로 기록" "192.168.
 grep -qF "IP 변경 감지" "$T/log" && { echo "FAIL 같은 주소를 IP 변경으로 기록"; fails=$((fails+1)); }
 : > "$T/connect_ok"
 : > "$T/b_out"
+
+echo "── 리뷰 #15 보강: 남의 주소 불일치가 폰 학습 주소를 지우지 않음·게이트웨이 재확인"
+mkdir -p "$T/state"; echo 192.168.7.55 > "$T/state/lan"; : > "$T/b_out"; : > "$T/devices_out"; rm -f "$T/already"
+printf 'adb-OTHER9-zzz\t_adb-tls-connect._tcp\t192.168.0.77:41000\n' > "$T/adb_out"
+echo "192.168.0.77:41000" > "$T/connect_ok"; echo OTHER9 > "$T/serial_of"
+ed "다른 주소의 남의 기기 불일치는 폰 학습 주소를 지우지 않음" "" "-s 192.168.0.77:41000 shell getprop ro.serialno" ""
+[ "$(cat "$T/state/lan" 2>/dev/null)" = 192.168.7.55 ] || { echo "FAIL 다른 주소 불일치로 폰 학습 주소를 지움"; fails=$((fails+1)); }
+: > "$T/adb_out"; : > "$T/connect_ok"; rm -f "$T/state/lan"
+echo "gateway: 10.0.0.1" > "$T/route_out"; printf '10.0.0.1:5555\tdevice\n' > "$T/devices_out"
+ed "목록의 게이트웨이 연결도 시리얼이 다르면 쓰지 않음" "" "-s 10.0.0.1:5555 shell getprop ro.serialno" ""
+echo SER1 > "$T/serial_of"
+ed "목록의 게이트웨이 연결은 시리얼이 맞으면 씀" "10.0.0.1:5555" "-s 10.0.0.1:5555 shell getprop ro.serialno" ""
+printf '100.107.190.45:5555\tdevice\n' > "$T/devices_out"; rm -f "$T/route_out"
+ed "목록의 Tailscale 고정 주소는 재확인 없이 씀(느린 폰 지연 방지)" "100.107.190.45:5555" "" ""
+grep -qF -- "-s 100.107.190.45:5555 shell getprop" "$T/adb_calls" && { echo "FAIL 고정 주소를 재확인함"; fails=$((fails+1)); }
+: > "$T/devices_out"
 echo "fails=$fails"; exit $fails
