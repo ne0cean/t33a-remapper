@@ -17,6 +17,14 @@
         <string>__HOME__/bin/t33a-auto-tcpip.sh</string>
     </array>
 
+    <!-- 폰 LAN 주소. 스크립트 기본값 192.168.0.18 은 낡았다(2026-12 실제 .4) — 그 주소를 받은 남의 기기를
+         폰으로 보고 tcpip 5555 를 보낼 수 있다(#16). 공유기 DHCP 예약과 같은 값으로 둔다. -->
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>T33A_IP</key>
+        <string>192.168.0.4</string>
+    </dict>
+
     <key>RunAtLoad</key>
     <true/>
 
