@@ -25,6 +25,8 @@ case_() { # name ssid cur port enabled want [stopped]
   check "$1" "$6" "$(summ)"
 }
 case_ "집 Wi-Fi+꺼짐 → 켬"                 NOIR_5G 0 5555 0 "wifi=1"
+case_ "noir5G+꺼짐 → 켬"                  noir5G  0 5555 0 "wifi=1"
+case_ "noir5G 부분 일치+꺼짐 → 유지"       noir5G_EXT 0 5555 0 ""
 case_ "회사 twnap+꺼짐 → 켬"               twnap   0 5555 0 "wifi=1"
 case_ "회사 twnap+켜짐 → 아무것도 안 함"    twnap   1 5555 0 ""
 case_ "지정 밖 Wi-Fi+켜짐+5555 → 유지"     cafe    1 5555 0 ""
