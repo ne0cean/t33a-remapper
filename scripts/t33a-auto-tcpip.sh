@@ -150,13 +150,27 @@ remember_lan_ip() (
     printf '%s\n' "$1" > "$tmp" && mv -f "$tmp" "$LAN_IP_FILE"
 )
 
+# 학습 주소가 다른 기기 것으로 확인되면(시리얼 값이 와서 다름) 잊는다 — DHCP 가 그 주소를 남에게 줬다(#14).
+# 무응답은 폰이 느린 것일 수 있어 잊지 않는다.
+forget_lan_ip_if() {
+    local f
+    [ -r "$LAN_IP_FILE" ] && read -r f < "$LAN_IP_FILE" && [ "$f" = "$1" ] || return 0
+    rm -f "$LAN_IP_FILE" && log "학습 LAN 주소 $1 은 이제 다른 기기 것 — 잊음"
+}
+
 # 낯선 주소 신원 판정(한 곳에서): 시리얼이 맞으면 0. 아니면 1 — 시리얼 불일치·새 연결의 무응답은 끊고,
 # 이미 다른 프로세스가 붙여 둔 연결(already connected)의 무응답은 끊지 않는다(2026-12-13: 폰이 대용량 전송 중이라
 # 느린 것이고, 끊으면 그 전송이 매번 죽는다). 남겨 둔 연결은 다음 주기 맨 앞 `adb devices` 루프에서 또 쓰일 수 있다 —
-# 그 루프는 고정 주소(PHONE_IP·Tailscale)를 이 PR 이전부터 시리얼 확인 없이 써 왔고, 학습한 주소만 재확인한다.
+# 그 루프는 고정 주소(PHONE_IP·Tailscale)만 시리얼 확인 없이 쓰고, 학습 주소·게이트웨이는 재확인한다(#14).
 identity_ok() {
     local s; s=$(serial_of "$1")
     [ "$s" = "$PHONE_SERIAL" ] && return 0
+    [ -n "$s" ] && forget_lan_ip_if "${1%%:*}"
+    # 사설 LAN 주소는 DHCP 로 남의 기기에 돌아간다 — 거기 이미 붙어 있던 연결은 그 기기의 사용 중 세션이라 끊지 않는다(#14)
+    if [ -n "$s" ] && is_lan_ip "${1%%:*}" && printf '%s' "$2" | grep -qi "already connected"; then
+        log "후보 $1 는 다른 기기(시리얼 불일치)의 기존 연결 — 끊지 않음"
+        return 1
+    fi
     if [ -z "$s" ] && printf '%s' "$2" | grep -qi "already connected"; then
         log "후보 $1 신원 확인 응답 없음 — 기존 연결(다른 작업 사용 중)이라 끊지 않음, 다음 주기 재시도"
         return 1
@@ -188,8 +202,13 @@ ensure_device() {
     for cand in $cands; do
         ipre=$(printf '%s' "$cand" | sed 's/\./\\./g')
         d=$("$ADB" devices 2>/dev/null | awk -v ip="$ipre" '$2=="device" && $1 ~ "^"ip":" {print $1}' | head -1)
-        if [ -n "$d" ] && [ "$cand" = "$learned" ] && [ "$(serial_of "$d")" != "$PHONE_SERIAL" ]; then
-            continue
+        # 고정 주소(PHONE_IP·Tailscale) 밖(학습 주소·게이트웨이)은 남의 기기 연결일 수 있어 시리얼 재확인(#14)
+        if [ -n "$d" ] && [ "$cand" != "$PHONE_IP" ] && [ "$cand" != "$PHONE_TS_IP" ]; then
+            s=$(serial_of "$d")
+            if [ "$s" != "$PHONE_SERIAL" ]; then
+                [ -n "$s" ] && forget_lan_ip_if "$cand"
+                continue
+            fi
         fi
         [ -n "$d" ] && { echo "$d"; return 0; }
     done
@@ -218,7 +237,8 @@ ensure_device() {
         tout=$("$ADB" connect "$cand" 2>&1)
         printf '%s' "$tout" | grep -qiE "^connected|already connected" || continue
         identity_ok "$cand" "$tout" || continue
-        log "IP 변경 감지 — 시리얼로 재발견: $cand (기존 ${learned:-$PHONE_IP})"
+        if [ "${cand%%:*}" = "${learned:-$PHONE_IP}" ]; then log "무선디버깅 포트로 재접속: $cand"
+        else log "IP 변경 감지 — 시리얼로 재발견: $cand (기존 ${learned:-$PHONE_IP})"; fi
         remember_lan_ip "${cand%%:*}" || log "시리얼 확인한 LAN 주소를 저장하지 못함: ${cand%%:*}"
         echo "$cand"; return 0
     done

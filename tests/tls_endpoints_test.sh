@@ -8,7 +8,7 @@ fn=$(sed -n '/^tls_endpoints() {/,/^}/p' "$SRC"); run=$(sed -n '/^dnssd_run() (/
 ens=$(sed -n '/^ensure_device() {/,/^}/p' "$SRC"); sof=$(sed -n '/^serial_of() {/,/^}/p' "$SRC")   # serial_of 없는 이전 판도 허용
 lan=$(sed -n '/^is_lan_ip() {/,/^}/p' "$SRC")
 rim=$(sed -n '/^remember_lan_ip() (/,/^)/p' "$SRC")
-idn=$(sed -n '/^identity_ok() {/,/^}/p' "$SRC")
+idn=$(sed -n '/^is_lan_ip() {/,/^}/p;/^forget_lan_ip_if() {/,/^}/p;/^identity_ok() {/,/^}/p' "$SRC")   # identity_ok 가 쓰는 도우미까지
 [ -n "$fn" ] && [ -n "$run" ] && [ -n "$ens" ] || { echo "ABORT: tls_endpoints/dnssd_run/ensure_device 추출 실패 ($SRC)"; exit 2; }
 fails=0
 
@@ -177,7 +177,7 @@ mkdir -p "$T/state"; : > "$T/connect_ok"
 echo 192.168.7.55 > "$T/state/lan"
 printf '192.168.7.55:5555\tdevice\n' > "$T/devices_out"; echo OTHER9 > "$T/serial_of"
 ed "학습 주소에 붙은 기기라도 시리얼이 다르면 쓰지 않음" "" "-s 192.168.7.55:5555 shell getprop ro.serialno" ""
-echo SER1 > "$T/serial_of"
+echo SER1 > "$T/serial_of"; echo 192.168.7.55 > "$T/state/lan"   # 위 케이스가 다른 기기라 학습 주소를 잊었다(#14) — 다시 학습
 printf '192.168.0.18:5555\tdevice\n192.168.7.55:5555\tdevice\n' > "$T/devices_out"
 ed "학습 주소가 알려진 주소보다 먼저(시리얼 확인 뒤)" "192.168.7.55:5555" "-s 192.168.7.55:5555 shell getprop ro.serialno" ""
 : > "$T/devices_out"
@@ -201,5 +201,46 @@ rm -f "$T/state/lan"
 { echo "$G_HDR"; g_line 100.64.0.9; } > "$T/g_out"; echo "100.64.0.9:38937" > "$T/connect_ok"
 ed "재발견 주소가 사설 LAN 이 아니면 저장 안 함" "100.64.0.9:38937" "" "IP 변경 감지"
 [ -e "$T/state/lan" ] && { echo "FAIL LAN 아닌 재발견 주소를 저장"; fails=$((fails+1)); }
+
+echo "── 학습 주소가 다른 기기로 넘어감(#14)"
+mkdir -p "$T/state"; : > "$T/b_out"; : > "$T/connect_ok"; : > "$T/devices_out"
+echo 192.168.7.55 > "$T/state/lan"; echo "192.168.7.55:5555" > "$T/already"; echo OTHER9 > "$T/serial_of"
+ed "학습 주소에 이미 붙은 다른 기기 연결은 끊지 않음" "" "-s 192.168.7.55:5555 shell getprop ro.serialno" "다른 기기(시리얼 불일치)의 기존 연결 — 끊지 않음"
+grep -qF "disconnect 192.168.7.55:5555" "$T/adb_calls" && { echo "FAIL 다른 기기의 사용 중 세션을 끊음"; fails=$((fails+1)); }
+[ -e "$T/state/lan" ] && { echo "FAIL 다른 기기 것으로 확인된 학습 주소를 잊지 않음"; fails=$((fails+1)); }
+grep -qF "잊음" "$T/log" || { echo "FAIL 학습 주소를 잊었다는 기록 없음"; fails=$((fails+1)); }
+: > "$T/adb_calls"
+ed "잊은 뒤엔 그 주소로 다시 접속 시도 안 함" "" "connect 192.168.0.18:5555" ""
+grep -qF "192.168.7.55" "$T/adb_calls" && { echo "FAIL 잊은 학습 주소를 또 씀"; fails=$((fails+1)); }
+rm -f "$T/already"
+
+echo 192.168.7.55 > "$T/state/lan"; printf '192.168.7.55:5555\tdevice\n' > "$T/devices_out"
+ed "목록 루프에서 학습 주소가 다른 기기면 잊음(끊지 않음)" "" "-s 192.168.7.55:5555 shell getprop ro.serialno" "잊음"
+[ -e "$T/state/lan" ] && { echo "FAIL 목록 루프에서 다른 기기 학습 주소를 잊지 않음"; fails=$((fails+1)); }
+grep -qF "disconnect 192.168.7.55:5555" "$T/adb_calls" && { echo "FAIL 목록 루프가 다른 기기 연결을 끊음"; fails=$((fails+1)); }
+
+echo 192.168.7.55 > "$T/state/lan"; : > "$T/serial_of"
+ed "학습 주소 기기가 무응답이면 잊지 않음(느린 폰일 수 있음)" "" "-s 192.168.7.55:5555 shell getprop ro.serialno" ""
+[ "$(cat "$T/state/lan" 2>/dev/null)" = 192.168.7.55 ] || { echo "FAIL 무응답만으로 학습 주소를 잊음"; fails=$((fails+1)); }
+: > "$T/devices_out"
+
+echo "192.168.7.55:5555" > "$T/connect_ok"; echo OTHER9 > "$T/serial_of"
+ed "새로 붙인 연결이 다른 기기면 여전히 끊음(내가 연 연결)" "" "disconnect 192.168.7.55:5555" "시리얼 불일치"
+[ -e "$T/state/lan" ] && { echo "FAIL 새 연결 불일치에서 학습 주소를 잊지 않음"; fails=$((fails+1)); }
+echo 192.168.7.55 > "$T/state/lan"; : > "$T/serial_of"
+ed "접속 경로에서 무응답이면 끊되 학습 주소는 잊지 않음" "" "disconnect 192.168.7.55:5555" "응답 없음(3회)"
+[ "$(cat "$T/state/lan" 2>/dev/null)" = 192.168.7.55 ] || { echo "FAIL 접속 경로 무응답만으로 학습 주소를 잊음"; fails=$((fails+1)); }
+rm -f "$T/state/lan"; : > "$T/connect_ok"
+
+echo "── TLS 경로: 남의 기존 연결·같은 주소 재접속 기록"
+{ echo "$B_HDR"; b_line adb-SER1-wFZOh4; } > "$T/b_out"; { echo "$G_HDR"; g_line 192.168.7.55; } > "$T/g_out"
+echo "192.168.7.55:38937" > "$T/already"; echo OTHER9 > "$T/serial_of"
+ed "TLS 경로의 다른 기기 기존 연결은 끊지 않음" "" "connect 192.168.7.55:38937" "끊지 않음"
+grep -qF "disconnect 192.168.7.55:38937" "$T/adb_calls" && { echo "FAIL TLS 경로가 다른 기기 세션을 끊음"; fails=$((fails+1)); }
+rm -f "$T/already"
+echo 192.168.7.55 > "$T/state/lan"; echo "192.168.7.55:38937" > "$T/connect_ok"; echo SER1 > "$T/serial_of"
+ed "주소가 같으면 IP 변경이 아니라 재접속으로 기록" "192.168.7.55:38937" "" "무선디버깅 포트로 재접속"
+grep -qF "IP 변경 감지" "$T/log" && { echo "FAIL 같은 주소를 IP 변경으로 기록"; fails=$((fails+1)); }
+: > "$T/connect_ok"
 : > "$T/b_out"
 echo "fails=$fails"; exit $fails
