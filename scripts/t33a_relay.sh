@@ -19,7 +19,7 @@ WIFI_POLICY_INTERVAL=60   # 무선 디버깅 정책 점검 간격(초)
 WADB_CHECK_INTERVAL=600   # WADB Keeper 비활성화 점검 간격(초)
 # 릴레이가 자동으로 무선 디버깅을 켤 Wi-Fi(공백 구분: 집·회사).
 # 이 밖에서는 Android의 네트워크 신뢰 정책과 사용자가 선택한 설정을 따른다.
-WIFI_DEBUG_SSIDS="NOIR_5G twnap"
+WIFI_DEBUG_SSIDS="NOIR_5G noir5G twnap"
 WADB_PKG=com.ateam.wadbkeeper
 
 # 중복 실행 방지
