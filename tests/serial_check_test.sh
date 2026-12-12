@@ -3,7 +3,7 @@
 # 빈 응답은 2번 더 묻고, 값이 오면 다시 묻지 않으며, 확인 실패·불일치 모두 연결을 끊는다.
 # 사용: bash tests/serial_check_test.sh [스크립트]. 실제 adb 는 부르지 않는다.
 SRC="${1:-$(cd "$(dirname "$0")/.." && pwd)/scripts/t33a-auto-tcpip.sh}"; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-sof=$(sed -n '/^serial_of() {/,/^}/p' "$SRC"); ens=$(sed -n '/^ensure_device() {/,/^}/p' "$SRC")
+sof=$(sed -n '/^serial_of() {/,/^}/p' "$SRC"); ens=$(sed -n '/^ensure_device() {/,/^}/p' "$SRC"); idn=$(sed -n '/^identity_ok() {/,/^}/p' "$SRC")
 [ -n "$sof" ] && [ -n "$ens" ] || { echo "ABORT: serial_of/ensure_device 추출 실패 ($SRC)"; exit 2; }
 fails=0
 
@@ -29,6 +29,7 @@ case_() { # name answers(공백 구분, '-'=빈 응답) want_out want_getprop_ca
   got=$(bash -c "ADB='$T/fakeadb'; PHONE_SERIAL=SER1; PHONE_IP=192.168.0.18; PHONE_TS_IP=100.107.190.45; HOTSPOT_SSID=none
     log(){ echo \"\$1\" >> '$T/log'; }; sleep(){ :; }; networksetup(){ :; }; route(){ :; }; tls_endpoints(){ :; }
     $sof
+    $idn
     $ens
     ensure_device")
   gp=$(grep -c 'shell getprop ro.serialno' "$T/adb_calls"); dc=$(grep -c '^disconnect 100.107.190.45:5555' "$T/adb_calls")
@@ -45,6 +46,7 @@ case_ "다른 시리얼이면 다시 묻지 않고 끊음"           "OTHER9 SER
 bash -c "ADB='$T/fakeadb'; PHONE_SERIAL=SER1; PHONE_IP=192.168.0.18; PHONE_TS_IP=100.107.190.45; HOTSPOT_SSID=none
   log(){ echo \"\$1\" >> '$T/log'; }; sleep(){ :; }; networksetup(){ :; }; route(){ :; }; tls_endpoints(){ :; }
   $sof
+  $idn
   $ens
   ensure_device" >/dev/null
 grep -q "시리얼 불일치" "$T/log" && { echo "FAIL 응답 없음을 불일치로 기록"; fails=$((fails+1)); } || echo "PASS 응답 없음은 불일치로 기록하지 않음"
