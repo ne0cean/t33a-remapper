@@ -42,6 +42,7 @@ DNSSD=/usr/bin/dns-sd
 DNSSD_BROWSE_SEC=3   # dns-sd 광고 수집 시간(초)
 DNSSD_QUERY_SEC=2    # dns-sd 포트·주소 조회 시간(초)
 PHONE_IP="${T33A_IP:-192.168.0.18}"
+LAN_IP_FILE="${T33A_LAN_IP_FILE:-$HOME/.local/state/t33a-remapper/phone-lan-ip}"
 PHONE_TS_IP="${T33A_TS_IP:-100.107.190.45}"   # 폰 Tailscale IP — 집·회사·테더링·LTE 어디서든 닿는 전역 경로 (2026-10-13)
 HOTSPOT_SSID="${T33A_HOTSPOT_SSID:-The blade}" # 맥이 폰 핫스팟에 붙어 있으면 폰 = 기본 게이트웨이
 PHONE_SERIAL="${T33A_SERIAL:-R3CXA0DKVVV}"
@@ -136,13 +137,32 @@ serial_of() {
     echo ""
 }
 
+is_lan_ip() {
+    [[ "$1" =~ ^(10\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])|192\.168)\.[0-9]{1,3}\.[0-9]{1,3}$ ]]
+}
+
+remember_lan_ip() (
+    is_lan_ip "$1" || exit 0
+    umask 077
+    mkdir -p "$(dirname "$LAN_IP_FILE")" || exit 1
+    tmp=$(mktemp "$LAN_IP_FILE.XXXXXX") || exit 1
+    trap 'rm -f "$tmp"' EXIT
+    printf '%s\n' "$1" > "$tmp" && mv -f "$tmp" "$LAN_IP_FILE"
+)
+
 # 연결된 폰 주소를 표준출력으로. 없으면 빈 문자열. 필요하면 직접 붙으러 간다.
 ensure_device() {
-    local d tls cand ipre s
+    local d tls cand ipre s learned=""
     ipre=$(printf '%s' "$PHONE_IP" | sed 's/\./\\./g')   # 리터럴 dot 이스케이프
 
     # 후보 IP: 알려진 LAN IP → Tailscale IP → (맥이 핫스팟에 붙어 있으면) 기본 게이트웨이. 2026-10-13: 전역 도달.
     local cands="$PHONE_IP $PHONE_TS_IP" gw
+    # ensure_device는 명령 치환에서 호출된다. 확인한 DHCP 주소는 다음 주기를 위해 파일에 보존한다.
+    if [ -r "$LAN_IP_FILE" ] && read -r learned < "$LAN_IP_FILE" && is_lan_ip "$learned" && [ "$learned" != "$PHONE_IP" ]; then
+        cands="$learned $cands"
+    else
+        learned=""
+    fi
     if networksetup -getairportnetwork en0 2>/dev/null | grep -qF "$HOTSPOT_SSID" \
        || route -n get default 2>/dev/null | awk '/gateway/{print $2}' | grep -qE '^10\.'; then
         gw=$(route -n get default 2>/dev/null | awk '/gateway/{print $2}')
@@ -151,14 +171,25 @@ ensure_device() {
     for cand in $cands; do
         ipre=$(printf '%s' "$cand" | sed 's/\./\\./g')
         d=$("$ADB" devices 2>/dev/null | awk -v ip="$ipre" '$2=="device" && $1 ~ "^"ip":" {print $1}' | head -1)
+        if [ -n "$d" ] && [ "$cand" = "$learned" ] && [ "$(serial_of "$d")" != "$PHONE_SERIAL" ]; then
+            continue
+        fi
         [ -n "$d" ] && { echo "$d"; return 0; }
     done
     for cand in $cands; do
-        if "$ADB" connect "$cand:5555" 2>&1 | grep -qiE "^connected|already connected"; then
+        local cout
+        cout=$("$ADB" connect "$cand:5555" 2>&1)
+        if printf '%s' "$cout" | grep -qiE "^connected|already connected"; then
             if [ "$cand" != "$PHONE_IP" ]; then
                 # 낯선 주소(게이트웨이·Tailscale)는 시리얼로 신원 확인 — 남의 기기에 쓰기 금지(리뷰 H4, 2026-10-13)
                 # 확인 실패여도 연결은 끊는다 — 남겨 두면 다음 주기 맨 앞 `adb devices` 루프가 신원 확인 없이 쓴다.
                 s=$(serial_of "$cand:5555")
+                # 예외(2026-12-13): 이미 다른 프로세스가 붙여 둔 연결(already connected)에서 응답이 늦으면 끊지 않는다 —
+                # 폰이 대용량 전송 중이라 느린 것이고, 끊으면 그 전송(백업 tar 등)이 매번 죽는다. 시리얼 불일치는 여전히 끊는다.
+                if [ -z "$s" ] && printf '%s' "$cout" | grep -qi "already connected"; then
+                    log "후보 $cand:5555 신원 확인 응답 없음 — 기존 연결(다른 작업 사용 중)이라 끊지 않음, 다음 주기 재시도"
+                    continue
+                fi
                 if [ "$s" != "$PHONE_SERIAL" ]; then
                     if [ -z "$s" ]; then log "후보 $cand:5555 신원 확인 응답 없음(3회) — 연결 해제, 다음 주기 재시도"
                     else log "후보 $cand:5555 는 시리얼 불일치 — 연결 해제"; fi
@@ -180,8 +211,8 @@ ensure_device() {
     for cand in $eps; do
         "$ADB" connect "$cand" 2>&1 | grep -qiE "^connected|already connected" || continue
         if [ "$(serial_of "$cand")" = "$PHONE_SERIAL" ]; then
-            log "IP 변경 감지 — 시리얼로 재발견: $cand (기존 $PHONE_IP)"
-            PHONE_IP="${cand%%:*}"
+            log "IP 변경 감지 — 시리얼로 재발견: $cand (기존 ${learned:-$PHONE_IP})"
+            remember_lan_ip "${cand%%:*}" || log "시리얼 확인한 LAN 주소를 저장하지 못함: ${cand%%:*}"
             echo "$cand"; return 0
         fi
         "$ADB" disconnect "$cand" >/dev/null 2>&1
