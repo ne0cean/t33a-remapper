@@ -17,8 +17,8 @@ HEARTBEAT_STALE_SEC=180   # heartbeat 60s × 3 = 3분 이상 없으면 hung
 BATTERY_LOG_INTERVAL=300  # 5분마다 배터리/절전 상태 로그
 WIFI_POLICY_INTERVAL=60   # 무선 디버깅 정책 점검 간격(초)
 WADB_CHECK_INTERVAL=600   # WADB Keeper 비활성화 점검 간격(초)
-# 무선 디버깅을 켜 둘 Wi-Fi(공백 구분, 2026-10-25 의장 결정: 집·회사). 폰은 허용을 공유기마다 따로 묻기 때문에
-# 이 밖의 Wi-Fi 에서는 끈다. 단 5555 가 닫혀 있으면(재부팅 뒤) 복구 경로라서 어느 Wi-Fi 든 건드리지 않는다.
+# 릴레이가 자동으로 무선 디버깅을 켤 Wi-Fi(공백 구분: 집·회사).
+# 이 밖에서는 Android의 네트워크 신뢰 정책과 사용자가 선택한 설정을 따른다.
 WIFI_DEBUG_SSIDS="NOIR_5G twnap"
 WADB_PKG=com.ateam.wadbkeeper
 
@@ -134,27 +134,24 @@ current_ssid() {
     timeout 5 cmd wifi status 2>/dev/null | sed -n 's/^Wifi is connected to "\(.*\)"$/\1/p' | head -1
 }
 
-# 지정 Wi-Fi 면 무선 디버깅을 켜 두고, 아니면 끈다(5555 열림일 때만). Wi-Fi 없음이면 손대지 않는다.
+# 지정 Wi-Fi에서만 무선 디버깅을 켠다. 5555 설정값은 맥에서 실제 접속할 수 있다는 증거가 아니다.
 # 지정 Wi-Fi 에서 켠 뒤에도 OS 가 다시 끄면(새 공유기 허용 창을 취소·방치한 경우) 같은 Wi-Fi 에선 3번까지만 다시 켠다
 # — 허용 창이 1분마다 다시 뜨는 진동 방지. Wi-Fi 가 바뀌거나 켜진 상태가 확인되면 횟수를 되돌린다.
-# 맥(t33a-auto-tcpip.sh keep_levers)·폰 Termux(t33a_boot.sh watchdog)는 5555 가 닫혔을 때만 켜고, 끄는 주체는 여기뿐이다.
 WIFI_ON_RETRIES=0
 WIFI_ON_SSID=""
 wifi_debug_policy() {
-    local ssid cur port s allowed=0
+    local ssid cur s allowed=0
     ssid=$(current_ssid)
     [ -z "$ssid" ] && return 0
     for s in $WIFI_DEBUG_SSIDS; do [ "$s" = "$ssid" ] && allowed=1; done
-    cur=$(settings get global adb_wifi_enabled 2>/dev/null)
-    port=$(getprop service.adb.tcp.port 2>/dev/null)
     [ "$ssid" != "$WIFI_ON_SSID" ] && { WIFI_ON_SSID="$ssid"; WIFI_ON_RETRIES=0; }
+    [ "$allowed" = 1 ] || return 0
+    cur=$(settings get global adb_wifi_enabled 2>/dev/null)
     [ "$cur" = "1" ] && WIFI_ON_RETRIES=0
-    if [ "$allowed" = 1 ] && [ "$cur" != "1" ]; then
+    if [ "$cur" != "1" ]; then
         if [ "$WIFI_ON_RETRIES" -ge 3 ]; then return 0; fi
         WIFI_ON_RETRIES=$((WIFI_ON_RETRIES + 1))
         settings put global adb_wifi_enabled 1 && log "wifi policy: [$ssid] 지정 Wi-Fi — 무선 디버깅 켬 (${WIFI_ON_RETRIES}/3)"
-    elif [ "$allowed" = 0 ] && [ "$cur" = "1" ] && [ "$port" = "5555" ]; then
-        settings put global adb_wifi_enabled 0 && log "wifi policy: [$ssid] 지정 밖 Wi-Fi — 무선 디버깅 끔(5555 유지)"
     fi
 }
 
