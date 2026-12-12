@@ -8,6 +8,7 @@ fn=$(sed -n '/^tls_endpoints() {/,/^}/p' "$SRC"); run=$(sed -n '/^dnssd_run() (/
 ens=$(sed -n '/^ensure_device() {/,/^}/p' "$SRC"); sof=$(sed -n '/^serial_of() {/,/^}/p' "$SRC")   # serial_of 없는 이전 판도 허용
 lan=$(sed -n '/^is_lan_ip() {/,/^}/p' "$SRC")
 rim=$(sed -n '/^remember_lan_ip() (/,/^)/p' "$SRC")
+idn=$(sed -n '/^identity_ok() {/,/^}/p' "$SRC")
 [ -n "$fn" ] && [ -n "$run" ] && [ -n "$ens" ] || { echo "ABORT: tls_endpoints/dnssd_run/ensure_device 추출 실패 ($SRC)"; exit 2; }
 fails=0
 
@@ -17,7 +18,7 @@ cat > "$T/fakeadb" <<EOF
 echo "\$*" >> "$T/adb_calls"
 case "\$1" in
   mdns) cat "$T/adb_out" ;;
-  devices) echo "List of devices attached" ;;
+  devices) echo "List of devices attached"; cat "$T/devices_out" 2>/dev/null ;;
   connect) if grep -qxF "\$2" "$T/already" 2>/dev/null; then echo "already connected to \$2"
            else grep -qxF "\$2" "$T/connect_ok" 2>/dev/null && echo "connected to \$2" || echo "failed to connect to \$2"; fi ;;
   # 시리얼 응답이 비면 serial_of 의 재시도 sleep 이 가짜 sleep 대기(5초)에 걸리지 않게 done 표시를 남긴다
@@ -50,6 +51,7 @@ $fn
 $sof
 $lan
 $rim
+$idn
 $ens"
 
 check() { # name got want [want_calls 파일 내용] [elapsed]
@@ -159,4 +161,45 @@ fi
 echo OTHER9 > "$T/serial_of"
 ed "이미 붙어 있던 연결이라도 시리얼이 다르면 끊음" "" "disconnect 100.107.190.45:5555" "시리얼 불일치"
 rm -f "$T/already"
+
+echo "── TLS 재발견 경로의 신원 판정(5555 경로와 같은 판정)"
+: > "$T/connect_ok"; : > "$T/serial_of"
+{ echo "$B_HDR"; b_line adb-SER1-wFZOh4; } > "$T/b_out"; { echo "$G_HDR"; g_line 192.168.7.55; } > "$T/g_out"
+echo "192.168.7.55:38937" > "$T/already"
+ed "TLS 경로도 이미 붙어 있던 연결은 무응답이어도 끊지 않음" "" "connect 192.168.7.55:38937" "끊지 않음"
+if grep -qF "disconnect 192.168.7.55:38937" "$T/adb_calls"; then
+  echo "FAIL TLS 경로가 사용 중인 기존 연결을 끊음"; fails=$((fails+1))
+fi
+rm -f "$T/already"; : > "$T/b_out"
+
+echo "── 학습한 LAN 주소"
+mkdir -p "$T/state"; : > "$T/connect_ok"
+echo 192.168.7.55 > "$T/state/lan"
+printf '192.168.7.55:5555\tdevice\n' > "$T/devices_out"; echo OTHER9 > "$T/serial_of"
+ed "학습 주소에 붙은 기기라도 시리얼이 다르면 쓰지 않음" "" "-s 192.168.7.55:5555 shell getprop ro.serialno" ""
+echo SER1 > "$T/serial_of"
+printf '192.168.0.18:5555\tdevice\n192.168.7.55:5555\tdevice\n' > "$T/devices_out"
+ed "학습 주소가 알려진 주소보다 먼저(시리얼 확인 뒤)" "192.168.7.55:5555" "-s 192.168.7.55:5555 shell getprop ro.serialno" ""
+: > "$T/devices_out"
+echo 100.64.0.9 > "$T/state/lan"
+ed "학습 파일 값이 LAN 주소가 아니면 후보에 넣지 않음" "" "connect 192.168.0.18:5555" ""
+if grep -qF "100.64.0.9" "$T/adb_calls"; then echo "FAIL LAN 아닌 학습 값을 후보로 씀"; fails=$((fails+1)); fi
+echo 192.168.0.18 > "$T/state/lan"
+ed "학습 값이 알려진 주소와 같으면 중복 접속 시도 안 함" "" "connect 192.168.0.18:5555" ""
+if [ "$(grep -cxF "connect 192.168.0.18:5555" "$T/adb_calls")" != 1 ]; then echo "FAIL 같은 주소 중복 접속 시도"; fails=$((fails+1)); fi
+rm -rf "$T/state"   # 저장 쪽이 폴더부터 만들게 해서 폴더 권한(umask 077 → 700)도 본다
+{ echo "$B_HDR"; b_line adb-SER1-wFZOh4; } > "$T/b_out"; { echo "$G_HDR"; g_line 10.20.30.40; } > "$T/g_out"
+echo "10.20.30.40:38937" > "$T/connect_ok"
+ed "재발견한 사설 주소는 저장" "10.20.30.40:38937" "" "IP 변경 감지"
+[ "$(cat "$T/state/lan" 2>/dev/null)" = "10.20.30.40" ] || { echo "FAIL 재발견 주소 미저장"; fails=$((fails+1)); }
+m=$(stat -f %Lp "$T/state/lan" 2>/dev/null || stat -c %a "$T/state/lan")
+[ "$m" = 600 ] || { echo "FAIL 학습 파일 권한 $m (600 이어야)"; fails=$((fails+1)); }
+m=$(stat -f %Lp "$T/state" 2>/dev/null || stat -c %a "$T/state")
+[ "$m" = 700 ] || { echo "FAIL 학습 폴더 권한 $m (700 이어야)"; fails=$((fails+1)); }
+ls "$T/state" | grep -q '\.' && { echo "FAIL 임시 파일이 남음: $(ls "$T/state")"; fails=$((fails+1)); }
+rm -f "$T/state/lan"
+{ echo "$G_HDR"; g_line 100.64.0.9; } > "$T/g_out"; echo "100.64.0.9:38937" > "$T/connect_ok"
+ed "재발견 주소가 사설 LAN 이 아니면 저장 안 함" "100.64.0.9:38937" "" "IP 변경 감지"
+[ -e "$T/state/lan" ] && { echo "FAIL LAN 아닌 재발견 주소를 저장"; fails=$((fails+1)); }
+: > "$T/b_out"
 echo "fails=$fails"; exit $fails

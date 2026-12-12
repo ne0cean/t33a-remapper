@@ -150,6 +150,23 @@ remember_lan_ip() (
     printf '%s\n' "$1" > "$tmp" && mv -f "$tmp" "$LAN_IP_FILE"
 )
 
+# 낯선 주소 신원 판정(한 곳에서): 시리얼이 맞으면 0. 아니면 1 — 시리얼 불일치·새 연결의 무응답은 끊고,
+# 이미 다른 프로세스가 붙여 둔 연결(already connected)의 무응답은 끊지 않는다(2026-12-13: 폰이 대용량 전송 중이라
+# 느린 것이고, 끊으면 그 전송이 매번 죽는다). 남겨 둔 연결은 다음 주기 맨 앞 `adb devices` 루프에서 또 쓰일 수 있다 —
+# 그 루프는 고정 주소(PHONE_IP·Tailscale)를 이 PR 이전부터 시리얼 확인 없이 써 왔고, 학습한 주소만 재확인한다.
+identity_ok() {
+    local s; s=$(serial_of "$1")
+    [ "$s" = "$PHONE_SERIAL" ] && return 0
+    if [ -z "$s" ] && printf '%s' "$2" | grep -qi "already connected"; then
+        log "후보 $1 신원 확인 응답 없음 — 기존 연결(다른 작업 사용 중)이라 끊지 않음, 다음 주기 재시도"
+        return 1
+    fi
+    if [ -z "$s" ]; then log "후보 $1 신원 확인 응답 없음(3회) — 연결 해제, 다음 주기 재시도"
+    else log "후보 $1 는 시리얼 불일치 — 연결 해제"; fi
+    "$ADB" disconnect "$1" >/dev/null 2>&1
+    return 1
+}
+
 # 연결된 폰 주소를 표준출력으로. 없으면 빈 문자열. 필요하면 직접 붙으러 간다.
 ensure_device() {
     local d tls cand ipre s learned=""
@@ -181,20 +198,8 @@ ensure_device() {
         cout=$("$ADB" connect "$cand:5555" 2>&1)
         if printf '%s' "$cout" | grep -qiE "^connected|already connected"; then
             if [ "$cand" != "$PHONE_IP" ]; then
-                # 낯선 주소(게이트웨이·Tailscale)는 시리얼로 신원 확인 — 남의 기기에 쓰기 금지(리뷰 H4, 2026-10-13)
-                # 확인 실패여도 연결은 끊는다 — 남겨 두면 다음 주기 맨 앞 `adb devices` 루프가 신원 확인 없이 쓴다.
-                s=$(serial_of "$cand:5555")
-                # 예외(2026-12-13): 이미 다른 프로세스가 붙여 둔 연결(already connected)에서 응답이 늦으면 끊지 않는다 —
-                # 폰이 대용량 전송 중이라 느린 것이고, 끊으면 그 전송(백업 tar 등)이 매번 죽는다. 시리얼 불일치는 여전히 끊는다.
-                if [ -z "$s" ] && printf '%s' "$cout" | grep -qi "already connected"; then
-                    log "후보 $cand:5555 신원 확인 응답 없음 — 기존 연결(다른 작업 사용 중)이라 끊지 않음, 다음 주기 재시도"
-                    continue
-                fi
-                if [ "$s" != "$PHONE_SERIAL" ]; then
-                    if [ -z "$s" ]; then log "후보 $cand:5555 신원 확인 응답 없음(3회) — 연결 해제, 다음 주기 재시도"
-                    else log "후보 $cand:5555 는 시리얼 불일치 — 연결 해제"; fi
-                    "$ADB" disconnect "$cand:5555" >/dev/null 2>&1; continue
-                fi
+                # 낯선 주소(게이트웨이·Tailscale·학습한 LAN)는 시리얼로 신원 확인 — 남의 기기에 쓰기 금지(리뷰 H4, 2026-10-13)
+                identity_ok "$cand:5555" "$cout" || continue
                 log "후보 경로로 접속: $cand:5555 (LAN $PHONE_IP 대신, 시리얼 확인)"
             fi
             echo "$cand:5555"; return 0
@@ -209,13 +214,13 @@ ensure_device() {
         echo "$tls"; return 0
     fi
     for cand in $eps; do
-        "$ADB" connect "$cand" 2>&1 | grep -qiE "^connected|already connected" || continue
-        if [ "$(serial_of "$cand")" = "$PHONE_SERIAL" ]; then
-            log "IP 변경 감지 — 시리얼로 재발견: $cand (기존 ${learned:-$PHONE_IP})"
-            remember_lan_ip "${cand%%:*}" || log "시리얼 확인한 LAN 주소를 저장하지 못함: ${cand%%:*}"
-            echo "$cand"; return 0
-        fi
-        "$ADB" disconnect "$cand" >/dev/null 2>&1
+        local tout
+        tout=$("$ADB" connect "$cand" 2>&1)
+        printf '%s' "$tout" | grep -qiE "^connected|already connected" || continue
+        identity_ok "$cand" "$tout" || continue
+        log "IP 변경 감지 — 시리얼로 재발견: $cand (기존 ${learned:-$PHONE_IP})"
+        remember_lan_ip "${cand%%:*}" || log "시리얼 확인한 LAN 주소를 저장하지 못함: ${cand%%:*}"
+        echo "$cand"; return 0
     done
     echo ""
 }
