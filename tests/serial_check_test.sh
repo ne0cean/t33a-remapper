@@ -3,7 +3,7 @@
 # 빈 응답은 2번 더 묻고, 값이 오면 다시 묻지 않으며, 확인 실패·불일치 모두 연결을 끊는다.
 # 사용: bash tests/serial_check_test.sh [스크립트]. 실제 adb 는 부르지 않는다.
 SRC="${1:-$(cd "$(dirname "$0")/.." && pwd)/scripts/t33a-auto-tcpip.sh}"; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-sof=$(sed -n '/^serial_of() {/,/^}/p' "$SRC"); ens=$(sed -n '/^ensure_device() {/,/^}/p' "$SRC"); idn=$(sed -n '/^identity_ok() {/,/^}/p' "$SRC")
+sof=$(sed -n '/^serial_of() {/,/^}/p' "$SRC"); ens=$(sed -n '/^ensure_device() {/,/^}/p' "$SRC"); idn=$(sed -n '/^is_lan_ip() {/,/^}/p;/^forget_lan_ip_if() {/,/^}/p;/^identity_ok() {/,/^}/p' "$SRC")   # identity_ok 가 쓰는 도우미까지
 [ -n "$sof" ] && [ -n "$ens" ] || { echo "ABORT: serial_of/ensure_device 추출 실패 ($SRC)"; exit 2; }
 fails=0
 
