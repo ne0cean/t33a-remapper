@@ -7,9 +7,9 @@
 # 이 스크립트로 컴퓨터 앞에서 즉시 복구한다(기존 무선디버깅 수동 토글 댄스 대체).
 #
 # 사용법:  bash scripts/t33a-revive.sh            # 기본 타깃
-#          T33A_ADDR=192.168.0.18:5555 bash scripts/t33a-revive.sh
+#          T33A_ADDR=192.168.0.4:5555 bash scripts/t33a-revive.sh
 set -u
-ADDR="${T33A_ADDR:-192.168.0.18:5555}"
+ADDR="${T33A_ADDR:-192.168.0.4:5555}"
 a() { adb -s "$ADDR" "$@"; }
 
 echo "── T33A revive → $ADDR"

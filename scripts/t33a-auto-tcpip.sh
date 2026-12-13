@@ -41,7 +41,7 @@ ADB=/opt/homebrew/bin/adb
 DNSSD=/usr/bin/dns-sd
 DNSSD_BROWSE_SEC=3   # dns-sd 광고 수집 시간(초)
 DNSSD_QUERY_SEC=2    # dns-sd 포트·주소 조회 시간(초)
-PHONE_IP="${T33A_IP:-192.168.0.18}"
+PHONE_IP="${T33A_IP:-192.168.0.4}"   # 공유기 DHCP 예약 주소(2026-12-13)
 LAN_IP_FILE="${T33A_LAN_IP_FILE:-$HOME/.local/state/t33a-remapper/phone-lan-ip}"
 PHONE_TS_IP="${T33A_TS_IP:-100.107.190.45}"   # 폰 Tailscale IP — 집·회사·테더링·LTE 어디서든 닿는 전역 경로 (2026-10-13)
 HOTSPOT_SSID="${T33A_HOTSPOT_SSID:-The blade}" # 맥이 폰 핫스팟에 붙어 있으면 폰 = 기본 게이트웨이
