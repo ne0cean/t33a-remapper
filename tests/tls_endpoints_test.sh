@@ -259,4 +259,53 @@ printf '100.107.190.45:5555\tdevice\n' > "$T/devices_out"; rm -f "$T/route_out"
 ed "목록의 Tailscale 고정 주소는 재확인 없이 씀(느린 폰 지연 방지)" "100.107.190.45:5555" "" ""
 grep -qF -- "-s 100.107.190.45:5555 shell getprop" "$T/adb_calls" && { echo "FAIL 고정 주소를 재확인함"; fails=$((fails+1)); }
 : > "$T/devices_out"
+
+echo "── 기본 주소(PHONE_IP)도 시리얼 확인(#16) — 공유기 예약이 사라지면 남의 기기가 받을 수 있다"
+K=192.168.0.18
+no_disc() { grep -qF "disconnect $K" "$T/adb_calls" && { echo "FAIL $1"; fails=$((fails+1)); }; }
+: > "$T/adb_out"; : > "$T/b_out"; : > "$T/connect_ok"; rm -f "$T/already" "$T/state/lan"
+printf '%s:5555\tdevice\n' $K > "$T/devices_out"; echo "$K:5555" > "$T/already"; echo OTHER9 > "$T/serial_of"
+ed "목록의 기본 주소도 시리얼이 다르면 쓰지 않음" "" "-s $K:5555 shell getprop ro.serialno" "다른 기기(시리얼 불일치)의 기존 연결 — 끊지 않음"
+no_disc "기본 주소의 다른 기기 기존 연결을 끊음"
+: > "$T/serial_of"
+ed "목록의 기본 주소가 무응답이면 쓰지 않음" "" "-s $K:5555 shell getprop ro.serialno" "끊지 않음"
+no_disc "무응답인 기본 주소의 사용 중 연결을 끊음"
+echo SER1 > "$T/serial_of"
+ed "목록의 기본 주소는 시리얼이 맞으면 씀" "$K:5555" "-s $K:5555 shell getprop ro.serialno" ""
+grep -q '^connect' "$T/adb_calls" && { echo "FAIL 이미 붙은 폰에 또 접속 시도"; fails=$((fails+1)); }
+: > "$T/devices_out"; rm -f "$T/already"; echo "$K:5555" > "$T/connect_ok"
+ed "새로 붙인 기본 주소는 시리얼이 맞으면 씀" "$K:5555" "-s $K:5555 shell getprop ro.serialno" ""
+grep -qF "후보 경로로 접속" "$T/log" && { echo "FAIL 기본 주소 접속을 후보 경로로 기록"; fails=$((fails+1)); }
+echo OTHER9 > "$T/serial_of"
+ed "새로 붙인 기본 주소가 다른 기기면 쓰지 않고 끊음" "" "disconnect $K:5555" "시리얼 불일치"
+printf 'adb-OTHER9-zzz\t_adb-tls-connect._tcp\t%s:41000\n' $K > "$T/adb_out"; echo "$K:41000" > "$T/connect_ok"
+ed "기본 주소의 무선 디버깅 포트도 다른 기기면 쓰지 않고 끊음" "" "disconnect $K:41000" "시리얼 불일치"
+[ "$(grep -cxF "connect $K:41000" "$T/adb_calls")" = 1 ] || { echo "FAIL 거부한 무선 디버깅 포트에 다시 접속"; fails=$((fails+1)); }
+# 기본 주소가 남의 것이어도 같은 탐색에서 나온 진짜 폰은 찾아야 한다 — 이 주소만 SER1 로 답하는 가짜
+cat > "$T/fakeadb2" <<EOF
+#!/bin/bash
+case "\$*" in "-s 192.168.7.55:38937 shell getprop ro.serialno") echo "\$*" >> "$T/adb_calls"; echo SER1 ;; *) exec "$T/fakeadb" "\$@" ;; esac
+EOF
+chmod +x "$T/fakeadb2"; PRE0="$PRE"; PRE="$PRE
+ADB='$T/fakeadb2'"
+printf 'adb-OTHER9-zzz\t_adb-tls-connect._tcp\t%s:41000\nadb-SER1-abc\t_adb-tls-connect._tcp\t192.168.7.55:38937\n' $K > "$T/adb_out"
+printf '%s:41000\n192.168.7.55:38937\n' $K > "$T/connect_ok"
+ed "기본 주소가 남의 기기여도 옮겨 간 폰을 찾음" "192.168.7.55:38937" "disconnect $K:41000" "IP 변경 감지"
+PRE="$PRE0"; : > "$T/adb_out"; : > "$T/connect_ok"; rm -f "$T/state/lan"
+
+echo "── heal_adb_server: 붙어 있는데 무응답인 폰(대용량 전송 중)의 adb 서버는 갈아끼우지 않음"
+heal=$(sed -n '/^heal_adb_server() {/,/^}/p' "$SRC"); [ -n "$heal" ] || { echo "ABORT: heal_adb_server 추출 실패"; exit 2; }
+hl() { # name want_rc want_kill
+  : > "$T/adb_calls"; rm -f "$T/heal_ts"; local rc k
+  bash -c "$PRE
+HEAL_TS_FILE='$T/heal_ts'; HEAL_COOLDOWN=300; ADB_AGENT=x
+nc(){ :; }; agent_pid(){ echo 111; }; lsof(){ echo 222; }; launchctl(){ :; }; sleep(){ :; }
+$heal
+heal_adb_server"; rc=$?; k=$(grep -cxF kill-server "$T/adb_calls")
+  if [ "$rc" = "$2" ] && [ "$k" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1 (want rc=$2 kill=$3 got rc=$rc kill=$k)"; fails=$((fails+1)); fi
+}
+printf '%s:5555\tdevice\n' $K > "$T/devices_out";  hl "기본 주소가 붙어 있으면 교체 안 함" 1 0
+printf '%s:5555\toffline\n' $K > "$T/devices_out"; hl "offline 이면 막힌 서버로 보고 교체" 0 1
+printf '192.168.0.180:5555\tdevice\n' > "$T/devices_out"; hl "다른 주소만 붙어 있으면 교체" 0 1
+: > "$T/devices_out"
 echo "fails=$fails"; exit $fails

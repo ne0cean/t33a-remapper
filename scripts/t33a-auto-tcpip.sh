@@ -41,7 +41,7 @@ ADB=/opt/homebrew/bin/adb
 DNSSD=/usr/bin/dns-sd
 DNSSD_BROWSE_SEC=3   # dns-sd 광고 수집 시간(초)
 DNSSD_QUERY_SEC=2    # dns-sd 포트·주소 조회 시간(초)
-PHONE_IP="${T33A_IP:-192.168.0.4}"   # 공유기 DHCP 예약 주소(2026-12-13)
+PHONE_IP="${T33A_IP:-192.168.0.4}"   # 공유기 DHCP 예약 주소(2026-12-13). 예약이 사라지면 남의 것이 되므로 시리얼을 확인하고 쓴다(#16)
 LAN_IP_FILE="${T33A_LAN_IP_FILE:-$HOME/.local/state/t33a-remapper/phone-lan-ip}"
 PHONE_TS_IP="${T33A_TS_IP:-100.107.190.45}"   # 폰 Tailscale IP — 집·회사·테더링·LTE 어디서든 닿는 전역 경로 (2026-10-13)
 HOTSPOT_SSID="${T33A_HOTSPOT_SSID:-The blade}" # 맥이 폰 핫스팟에 붙어 있으면 폰 = 기본 게이트웨이
@@ -161,7 +161,7 @@ forget_lan_ip_if() {
 # 낯선 주소 신원 판정(한 곳에서): 시리얼이 맞으면 0. 아니면 1 — 시리얼 불일치·새 연결의 무응답은 끊고,
 # 이미 다른 프로세스가 붙여 둔 연결(already connected)의 무응답은 끊지 않는다(2026-12-13: 폰이 대용량 전송 중이라
 # 느린 것이고, 끊으면 그 전송이 매번 죽는다). 남겨 둔 연결은 다음 주기 맨 앞 `adb devices` 루프에서 또 쓰일 수 있다 —
-# 그 루프는 고정 주소(PHONE_IP·Tailscale)만 시리얼 확인 없이 쓰고, 학습 주소·게이트웨이는 재확인한다(#14).
+# 그 루프는 Tailscale 고정 주소만 시리얼 확인 없이 쓰고, 나머지(PHONE_IP·학습 주소·게이트웨이)는 재확인한다(#14·#16).
 identity_ok() {
     local s; s=$(serial_of "$1")
     [ "$s" = "$PHONE_SERIAL" ] && return 0
@@ -202,8 +202,8 @@ ensure_device() {
     for cand in $cands; do
         ipre=$(printf '%s' "$cand" | sed 's/\./\\./g')
         d=$("$ADB" devices 2>/dev/null | awk -v ip="$ipre" '$2=="device" && $1 ~ "^"ip":" {print $1}' | head -1)
-        # 고정 주소(PHONE_IP·Tailscale) 밖(학습 주소·게이트웨이)은 남의 기기 연결일 수 있어 시리얼 재확인(#14)
-        if [ -n "$d" ] && [ "$cand" != "$PHONE_IP" ] && [ "$cand" != "$PHONE_TS_IP" ]; then
+        # LAN 주소(PHONE_IP·학습 주소·게이트웨이)는 남의 기기 연결일 수 있어 시리얼 재확인(#14·#16). Tailscale 주소는 폰에 고정
+        if [ -n "$d" ] && [ "$cand" != "$PHONE_TS_IP" ]; then
             s=$(serial_of "$d")
             if [ "$s" != "$PHONE_SERIAL" ]; then
                 [ -n "$s" ] && forget_lan_ip_if "$cand"
@@ -216,24 +216,23 @@ ensure_device() {
         local cout
         cout=$("$ADB" connect "$cand:5555" 2>&1)
         if printf '%s' "$cout" | grep -qiE "^connected|already connected"; then
-            if [ "$cand" != "$PHONE_IP" ]; then
-                # 낯선 주소(게이트웨이·Tailscale·학습한 LAN)는 시리얼로 신원 확인 — 남의 기기에 쓰기 금지(리뷰 H4, 2026-10-13)
-                identity_ok "$cand:5555" "$cout" || continue
-                log "후보 경로로 접속: $cand:5555 (LAN $PHONE_IP 대신, 시리얼 확인)"
-            fi
+            # 어느 주소든 시리얼로 신원 확인 — 남의 기기에 쓰기 금지(리뷰 H4, 2026-10-13 · PHONE_IP 는 #16)
+            identity_ok "$cand:5555" "$cout" || continue
+            [ "$cand" = "$PHONE_IP" ] || log "후보 경로로 접속: $cand:5555 (LAN $PHONE_IP 대신, 시리얼 확인)"
             echo "$cand:5555"; return 0
         fi
     done
     ipre=$(printf '%s' "$PHONE_IP" | sed 's/\./\\./g')
 
-    # 무선디버깅 TLS 포트 능동 조회 — 먼저 알려진 IP, 실패 시 시리얼로 신원 확인(DHCP 대비)
-    local eps; eps=$(tls_endpoints)
+    # 무선디버깅 TLS 포트 능동 조회 — 알려진 IP 를 먼저, 어느 주소든 시리얼로 신원 확인(DHCP 대비)
+    local eps tout; eps=$(tls_endpoints)
     tls=$(printf '%s\n' "$eps" | awk -v ip="$ipre" '$1 ~ "^"ip":" {print $1}' | head -1)
-    if [ -n "$tls" ] && "$ADB" connect "$tls" 2>&1 | grep -qiE "^connected|already connected"; then
-        echo "$tls"; return 0
+    if [ -n "$tls" ]; then
+        tout=$("$ADB" connect "$tls" 2>&1)
+        printf '%s' "$tout" | grep -qiE "^connected|already connected" && identity_ok "$tls" "$tout" && { echo "$tls"; return 0; }
     fi
     for cand in $eps; do
-        local tout
+        [ "$cand" = "$tls" ] && continue   # 바로 위에서 이미 시도함
         tout=$("$ADB" connect "$cand" 2>&1)
         printf '%s' "$tout" | grep -qiE "^connected|already connected" || continue
         identity_ok "$cand" "$tout" || continue
@@ -326,6 +325,9 @@ agent_pid() {  # launchd 에이전트 서버 PID. 미로드면 rc=1, 로드됐�
 heal_adb_server() {
     local now last lpid apid i
     nc -z -G 2 "$PHONE_IP" 5555 >/dev/null 2>&1 || return 1        # 폰이 정말 없음
+    # adb 가 그 주소에 붙어 있으면 막힌 서버가 아니다 — 신원 확인에 무응답(대용량 전송 중)이거나 남의 기기라 안 쓴 것(#16).
+    # 여기서 kill-server 하면 그 전송이 끊긴다.
+    "$ADB" devices 2>/dev/null | awk -v ip="$PHONE_IP:" '$2=="device" && index($1,ip)==1 {f=1} END {exit !f}' && return 1
     # 에이전트가 없으면 교체할 대상이 없다 — kill-server 는 공용 서버만 죽이고
     # 같은 막힌 형태로 되살아난다(리뷰 HIGH). 미설치 상태에선 아무것도 안 한다.
     if ! apid=$(agent_pid); then
