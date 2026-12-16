@@ -9,6 +9,7 @@ BUILD="$SCRIPT_DIR/build/t33a_remap"
 PHONE="192.168.0.4:5555"
 PHONE_SERIAL="${T33A_SERIAL:-R3CXA0DKVVV}"
 ADB="${T33A_ADB:-adb}"   # 시험이 가짜 adb 를 넣는 자리
+GIT="${T33A_GIT:-git}"   # 시험이 가짜 git 을 넣는 자리(push 가 진짜 원격에 나가지 않게)
 BIN="/data/local/tmp/t33a_remap"
 CONF="$SCRIPT_DIR/t33a.conf"
 REMOTE_CONF="/data/local/tmp/t33a.conf"
@@ -30,6 +31,16 @@ connect() {
         echo "Not the phone: $PHONE serial '${s:-no response}' (expected $PHONE_SERIAL). Nothing sent."
         exit 1
     }
+}
+
+# adb devices 중 시리얼이 폰인 첫 연결(USB·Wi-Fi·mDNS 어느 길이든). 남의 기기 연결이 서버에 남아 있어도 고르지 않는다(#16)
+find_phone() {
+    local d s
+    for d in $("$ADB" devices 2>/dev/null | awk 'NR>1 && $2=="device"{print $1}'); do
+        s=$("$ADB" -s "$d" shell getprop ro.serialno 2>/dev/null | tr -d '\r\n ')
+        [ "$s" = "$PHONE_SERIAL" ] && { echo "$d"; return 0; }
+    done
+    return 1
 }
 
 build() {
@@ -58,13 +69,12 @@ case "${1:-start}" in
     push)
         # git push + 폰 즉시 update 트리거
         # relay의 cmd 파일 감시를 활용: "update" 쓰면 relay가 t33a_update.sh 실행
-        git push origin main
-        ADB_DEV=$("$ADB" devices 2>/dev/null | grep -E 'device$' | grep -v 'List' | awk '{print $1}' | head -1)
-        if [ -n "$ADB_DEV" ]; then
+        "$GIT" push origin main
+        if ADB_DEV=$(find_phone); then
             "$ADB" -s "$ADB_DEV" shell "echo update > /sdcard/Download/t33a_update.trigger"
             echo "폰 update 트리거 전송 완료"
         else
-            echo "ADB 없음 — 폰이 1분 내 자동 감지"
+            echo "연결된 폰 없음(시리얼 $PHONE_SERIAL) — 폰이 1분 내 자동 감지"
         fi
         ;;
     start)
@@ -92,9 +102,10 @@ case "${1:-start}" in
         ;;
     setup)
         # 재부팅 후 WiFi ADB 재활성화 (USB 연결 필요)
-        "$ADB" tcpip 5555
+        # USB 기기 시리얼 = 폰 하드웨어 시리얼. 다른 USB 기기에 tcpip 를 켜지 않는다(#16)
+        "$ADB" -s "$PHONE_SERIAL" tcpip 5555 || { echo "USB 로 폰($PHONE_SERIAL)이 안 보임. Nothing sent."; exit 1; }
         sleep 2
-        "$ADB" connect "$PHONE"
+        connect
         echo "WiFi ADB enabled. USB can be disconnected."
         ;;
     watchdog)

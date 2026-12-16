@@ -36,13 +36,13 @@ bash scripts/install-mac-agents.sh
 
 ## 4. 폰 승인 + 검증
 1. 폰에 "USB/무선 디버깅 허용?" 창 → **"이 컴퓨터에서 항상 허용" 체크** 후 허용 (안 하면 폰 재부팅 후 이 맥이 못 붙음).
-2. 창이 안 뜨면 `/opt/homebrew/bin/adb connect 192.168.0.18:5555` 1회 실행해 띄운다.
+2. 창이 안 뜨면 `/opt/homebrew/bin/adb connect 192.168.0.4:5555` 1회 실행해 띄운다.
 3. `No route to host`면: 시스템 설정 → 개인정보 보호 및 보안 → 로컬 네트워크 → adb/bash 허용.
 4. 검증 — 약 1분 내 아래가 찍히면 완료:
    ```bash
-   tail -3 /tmp/t33a-tcpip.log      # "[192.168.0.18:5555] 정상 (... OK=1)"
+   tail -3 /tmp/t33a-tcpip.log      # "[192.168.0.4:5555] 정상 (... OK=1)"
    ```
-5. (선택) 자력 재연결 확인: `adb disconnect 192.168.0.18:5555` → 15s 내 `adb devices`에 다시 `device`.
+5. (선택) 자력 재연결 확인: `adb disconnect 192.168.0.4:5555` → 15s 내 `adb devices`에 다시 `device`.
 
 ## 5. 기록
 - 위 "설치 완료 맥" 목록에 이 맥 추가, CURRENT Next -5 ②에 체크.
