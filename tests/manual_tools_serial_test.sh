@@ -12,7 +12,7 @@ cat > "$T/fakeadb" <<EOF
 echo "\$*" >> "$T/calls"
 case "\$*" in
   connect*) echo "connected to \$2" ;;
-  *"getprop ro.serialno") cat "$T/serial" ;;
+  *"getprop ro.serialno") if [ "\$(head -1 "$T/serial")" = - ]; then sed 1d "$T/serial" > "$T/serial2"; mv "$T/serial2" "$T/serial"; else cat "$T/serial"; fi ;;
   *"t33a_remap status") echo "Running (PID 1)" ;;
   *relay_hb*) echo 1 ;;
 esac
@@ -20,7 +20,7 @@ EOF
 chmod +x "$T/fakeadb"
 unset T33A_ADDR; export T33A_SERIAL=SER1 T33A_ADB="$T/fakeadb"
 fails=0
-t() { # name serial(빈 값=무응답) want(0=명령 나감·성공, 1=명령 0건·실패) 명령...
+t() { # name serial(빈 값=계속 무응답, '-' 줄=그 차례만 무응답) want(0=명령 나감·성공, 1=명령 0건·실패) 명령...
   local name="$1" want="$3" rc n ok=0; printf '%s' "$2" > "$T/serial"; shift 3; : > "$T/calls"
   bash "$@" >/dev/null 2>&1; rc=$?
   n=$(grep -E '^-s ' "$T/calls" | grep -vcE 'getprop ro.serialno$|get-state$')
@@ -32,6 +32,8 @@ for c in start stop status watchdog; do
   t "t33a.sh $c: 다른 기기면 명령 0건"   OTHER9 1 "$W/t33a.sh" $c
   t "t33a.sh $c: 무응답이면 명령 0건"    ""     1 "$W/t33a.sh" $c
 done
+t "t33a.sh: 막 붙은 직후 두 번 무응답 뒤 맞으면 실행" $'-\n-\nSER1' 0 "$W/t33a.sh" start
+t "revive: 막 붙은 직후 두 번 무응답 뒤 맞으면 실행" $'-\n-\nSER1' 0 "$W/scripts/t33a-revive.sh"
 t "revive: 시리얼이 맞으면 실행"  SER1   0 "$W/scripts/t33a-revive.sh"
 t "revive: 다른 기기면 명령 0건"  OTHER9 1 "$W/scripts/t33a-revive.sh"
 t "revive: 무응답이면 명령 0건"   ""     1 "$W/scripts/t33a-revive.sh"
