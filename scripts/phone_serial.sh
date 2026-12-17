@@ -24,6 +24,8 @@ find_phone() {
 
 # 방금 이 도구가 새로 붙인 연결(connect 출력에 "already" 없음)이 폰이 아니면 끊는다 — 남의 기기 연결을 서버에 남기지 않는다.
 # 이미 있던 연결은 다른 작업이 쓰는 중일 수 있어 그대로 둔다(데몬 identity_ok 와 같은 원칙).
+# 무응답(빈 시리얼, $3)은 막 다시 뜨는 폰이거나 허용 창을 기다리는 폰일 수 있어 끊지 않는다 — 명령은 어차피 안 나간다.
 drop_if_new() {
+    [ -n "$3" ] || return 0
     printf '%s' "$2" | grep -qi "already" || "$ADB" disconnect "$1" >/dev/null 2>&1
 }

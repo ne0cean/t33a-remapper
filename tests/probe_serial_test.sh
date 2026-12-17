@@ -7,6 +7,9 @@ P="$W/tests/manual/phone_probe_sdcard_sync.sh"
 grep -qF 'ADB="${ADB:-adb}"' "$P" || { echo "ABORT: 탐침이 ADB 변수를 쓰지 않음"; exit 2; }
 if grep -vE '^[[:space:]]*(#|echo )' "$P" | grep -nE '(^|[^A-Za-z_"$:.-])adb [a-z-]|/adb'; then echo "ABORT: 탐침에 adb 직접 호출이 남음"; exit 2; fi
 # devs: 줄마다 "연결이름 시리얼". blank: 숫자만큼 시리얼 질의에 빈 응답(막 붙은 직후 흉내)
+# 공용 파일도 같은 규칙 — 여기 맨 adb 가 들어오면 가짜를 우회해 진짜 폰에 닿는다(#23)
+L="$W/scripts/phone_serial.sh"
+if [ -f "$L" ] && grep -vE '^[[:space:]]*(#|echo )' "$L" | grep -nE '(^|[^A-Za-z_"$:.-])adb [a-z-]|/adb'; then echo "ABORT: $L 에 adb 직접 호출이 남음"; exit 2; fi
 cat > "$T/fakeadb" <<EOF
 #!/bin/bash
 echo "\$*" >> "$T/calls"

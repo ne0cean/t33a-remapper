@@ -26,7 +26,7 @@ sleep 1
 a get-state >/dev/null 2>&1 || { echo "❌ device offline — 폰서 '이 컴퓨터 허용' 탭 후 재실행"; exit 1; }
 # 공유기 예약이 사라지면 이 주소가 남의 기기일 수 있다 — 시리얼이 맞을 때만 명령을 보낸다(#16). 새로 붙인 남의 연결은 끊는다
 SER=$(serial_of "$ADDR")
-[ "$SER" = "$PHONE_SERIAL" ] || { drop_if_new "$ADDR" "$CONN"; echo "❌ $ADDR 는 폰이 아님 — 시리얼 '${SER:-무응답}' (기대 $PHONE_SERIAL). 아무 명령도 보내지 않음"; exit 1; }
+[ "$SER" = "$PHONE_SERIAL" ] || { drop_if_new "$ADDR" "$CONN" "$SER"; echo "❌ $ADDR 는 폰이 아님 — 시리얼 '${SER:-무응답}' (기대 $PHONE_SERIAL). 아무 명령도 보내지 않음"; exit 1; }
 
 # 2. 현재 상태
 ST=$(a shell 'cat /data/local/tmp/t33a.status 2>/dev/null' | tr -d '\r')

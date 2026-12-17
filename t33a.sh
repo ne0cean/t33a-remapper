@@ -26,7 +26,7 @@ connect() {
     # 공유기 예약이 사라지면 이 주소가 남의 기기일 수 있다 — 시리얼이 맞을 때만 명령을 보낸다(#16)
     s=$(serial_of "$PHONE")
     [ "$s" = "$PHONE_SERIAL" ] || {
-        drop_if_new "$PHONE" "$out"
+        drop_if_new "$PHONE" "$out" "$s"
         echo "Not the phone: $PHONE serial '${s:-no response}' (expected $PHONE_SERIAL). No further commands sent."
         exit 1
     }

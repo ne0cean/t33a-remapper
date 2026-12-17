@@ -36,7 +36,7 @@ case_ "TLS 세션+5555 닫힘, 쿨다운 없음 → tcpip 부름(단언 자체 �
 # tcpip 직후 adbd 재시작 중엔 ensure_device 가 빈 값을 낼 수 있다 — 다시 찾아서 새 주소로 probe 해야 한다(#16)
 rf=$(sed -n '/^refind_device() {/,/^}/p' "$SRC"); [ -n "$rf" ] || { echo "ABORT: refind_device 추출 실패 ($SRC)"; exit 2; }
 grep -q 'nd=$(refind_device)' <<< "$fn" || { echo "FAIL keep_levers 가 tcpip 뒤 refind_device 를 씀"; fails=$((fails+1)); }
-grep -q 'NEW=$(refind_device)' "$SRC" || { echo "FAIL 복구 분기가 tcpip 뒤 refind_device 를 씀"; fails=$((fails+1)); }
+grep -qF 'NEW=$(refind_device) && DEV="$NEW"' "$SRC" || { echo "FAIL 복구 분기가 tcpip 뒤 refind_device 를 씀"; fails=$((fails+1)); }
 rq() { # name 빈응답횟수 want_probe_dev
   printf '%s' "$2" > "$T/blank"; : > "$T/probed"
   bash -c "

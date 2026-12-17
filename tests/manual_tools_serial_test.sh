@@ -7,6 +7,9 @@ for f in "$W/t33a.sh" "$W/scripts/t33a-revive.sh"; do
   grep -qF 'ADB="${T33A_ADB:-adb}"' "$f" || { echo "ABORT: $f 가 T33A_ADB 를 쓰지 않음"; exit 2; }
   if grep -vE '^[[:space:]]*(#|echo )' "$f" | grep -nE '(^|[^A-Za-z_"$:.-])adb [a-z-]|/adb'; then echo "ABORT: $f 에 adb 직접 호출이 남음"; exit 2; fi
 done
+# 공용 파일도 같은 규칙 — 여기 맨 adb 가 들어오면 가짜를 우회해 진짜 폰에 닿는다(#23)
+L="$W/scripts/phone_serial.sh"
+if [ -f "$L" ] && grep -vE '^[[:space:]]*(#|echo )' "$L" | grep -nE '(^|[^A-Za-z_"$:.-])adb [a-z-]|/adb'; then echo "ABORT: $L 에 adb 직접 호출이 남음"; exit 2; fi
 cat > "$T/fakeadb" <<EOF
 #!/bin/bash
 echo "\$*" >> "$T/calls"
@@ -46,6 +49,8 @@ d() { # 이름 serial already(1=이미 붙어 있던 연결) 끊어야하나(1/0
 d "t33a.sh: 새로 붙인 남의 연결은 끊음"      OTHER9 0 1 "$W/t33a.sh" status
 d "t33a.sh: 원래 있던 남의 연결은 둠"        OTHER9 1 0 "$W/t33a.sh" status
 d "t33a.sh: 폰이면 안 끊음"                  SER1   0 0 "$W/t33a.sh" status
+d "t33a.sh: 새 연결이 무응답이면 안 끊음"   ""     0 0 "$W/t33a.sh" status
+d "revive: 새 연결이 무응답이면 안 끊음"    ""     0 0 "$W/scripts/t33a-revive.sh"
 d "revive: 새로 붙인 남의 연결은 끊음"       OTHER9 0 1 "$W/scripts/t33a-revive.sh"
 d "revive: 원래 있던 남의 연결은 둠"         OTHER9 1 0 "$W/scripts/t33a-revive.sh"
 d "revive: 폰이면 안 끊음"                   SER1   0 0 "$W/scripts/t33a-revive.sh"

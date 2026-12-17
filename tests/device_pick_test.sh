@@ -8,6 +8,9 @@ for f in "$W/t33a.sh" "$W/scripts/t33a_add_mapping.sh"; do
   grep -qF 'ADB="${T33A_ADB:-adb}"' "$f" || { echo "ABORT: $f 가 T33A_ADB 를 쓰지 않음"; exit 2; }
   if grep -vE '^[[:space:]]*(#|echo )' "$f" | grep -nE '(^|[^A-Za-z_"$:.-])adb [a-z-]|/adb|which adb'; then echo "ABORT: $f 에 adb 직접 호출이 남음"; exit 2; fi
 done
+# 공용 파일도 같은 규칙 — 여기 맨 adb 가 들어오면 가짜를 우회해 진짜 폰에 닿는다(#23)
+L="$W/scripts/phone_serial.sh"
+if [ -f "$L" ] && grep -vE '^[[:space:]]*(#|echo )' "$L" | grep -nE '(^|[^A-Za-z_"$:.-])adb [a-z-]|/adb'; then echo "ABORT: $L 에 adb 직접 호출이 남음"; exit 2; fi
 cat > "$T/fakegit" <<EOF
 #!/bin/bash
 echo "git \$*" >> "$T/calls"
