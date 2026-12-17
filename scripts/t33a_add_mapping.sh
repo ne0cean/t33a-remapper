@@ -6,7 +6,7 @@
 set -e
 
 ADB="${T33A_ADB:-adb}"   # 시험이 가짜 adb 를 넣는 자리
-PHONE_SERIAL="${T33A_SERIAL:-R3CXA0DKVVV}"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/phone_serial.sh" || { echo "phone_serial.sh 를 못 읽음 — 폰 확인 불가, 아무것도 보내지 않음" >&2; exit 2; }; [ -n "${PHONE_SERIAL:-}" ] || { echo "폰 시리얼 기본값 없음 — 아무것도 보내지 않음" >&2; exit 2; }   # PHONE_SERIAL·find_phone
 CONFIG=/sdcard/Download/t33a_config.conf
 LOG=/sdcard/Download/t33a.log
 
@@ -16,11 +16,7 @@ echo ""
 # ── 1. pre-flight ──────────────────────────────────────────────
 echo "[1/5] 시스템 상태 확인..."
 # 연결 중 시리얼이 폰인 것만 쓴다 — 남의 기기가 함께 붙어 있어도 그쪽에 설정을 쓰지 않는다(#16)
-DEV=""
-for d in $("$ADB" devices 2>/dev/null | awk 'NR>1 && $2=="device"{print $1}'); do
-    s=$("$ADB" -s "$d" shell getprop ro.serialno 2>/dev/null | tr -d '\r\n ')
-    [ "$s" = "$PHONE_SERIAL" ] && { DEV="$d"; break; }
-done
+DEV=$(find_phone) || DEV=""
 [ -n "$DEV" ] || { echo "❌ 연결된 폰 없음(시리얼 $PHONE_SERIAL) — USB 연결 확인"; exit 1; }
 STATUS=$("$ADB" -s "$DEV" shell "cat /data/local/tmp/t33a.status 2>/dev/null | tr -d '\n'" 2>/dev/null)
 HB_AGE=$("$ADB" -s "$DEV" shell "NOW=\$(date +%s); MTIME=\$(stat -c %Y /data/local/tmp/t33a.relay_hb 2>/dev/null || echo 0); echo \$((NOW-MTIME))" 2>/dev/null | tr -d '\r')

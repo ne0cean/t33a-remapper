@@ -295,6 +295,9 @@ PRE="$PRE0"; : > "$T/adb_out"; : > "$T/connect_ok"; rm -f "$T/state/lan"
 
 echo "── heal_adb_server: 붙어 있는데 무응답인 폰(대용량 전송 중)의 adb 서버는 갈아끼우지 않음"
 heal=$(sed -n '/^heal_adb_server() {/,/^}/p' "$SRC"); [ -n "$heal" ] || { echo "ABORT: heal_adb_server 추출 실패"; exit 2; }
+lanfn=$(sed -n '/^is_lan_ip() {/,/^}/p' "$SRC"); [ -n "$lanfn" ] || { echo "ABORT: is_lan_ip 추출 실패"; exit 2; }
+heal="$lanfn
+$heal"
 hl() { # name want_rc want_kill
   : > "$T/adb_calls"; rm -f "$T/heal_ts"; local rc k
   bash -c "$PRE
@@ -307,5 +310,15 @@ heal_adb_server"; rc=$?; k=$(grep -cxF kill-server "$T/adb_calls")
 printf '%s:5555\tdevice\n' $K > "$T/devices_out";  hl "기본 주소가 붙어 있으면 교체 안 함" 1 0
 printf '%s:5555\toffline\n' $K > "$T/devices_out"; hl "offline 이면 막힌 서버로 보고 교체" 0 1
 printf '192.168.0.180:5555\tdevice\n' > "$T/devices_out"; hl "다른 주소만 붙어 있으면 교체" 0 1
+# 폰이 DHCP 로 옮겨 간 학습 주소·무선 디버깅 mDNS 이름으로 붙어 있어도 전송 중일 수 있다 — 교체하지 않는다(#16)
+mkdir -p "$T/state"; echo 192.168.7.55 > "$T/state/lan"
+printf '192.168.7.55:5555\tdevice\n' > "$T/devices_out"; hl "학습 주소로 붙어 있으면 교체 안 함" 1 0
+printf '192.168.7.55:38937\tdevice\n' > "$T/devices_out"; hl "학습 주소의 TLS 포트로 붙어 있어도 교체 안 함" 1 0
+printf '192.168.7.5:5555\tdevice\n' > "$T/devices_out"; hl "학습 주소와 앞자리만 같은 주소면 교체" 0 1
+rm -f "$T/state/lan"
+printf '192.168.7.55:5555\tdevice\n' > "$T/devices_out"; hl "학습 주소가 없으면 그 주소는 남의 것 — 교체" 0 1
+printf 'adb-SER1-abc._adb-tls-connect._tcp\tdevice\n' > "$T/devices_out"; hl "폰 mDNS 이름으로 붙어 있으면 교체 안 함" 1 0
+printf 'adb-OTHER9-zzz._adb-tls-connect._tcp\tdevice\n' > "$T/devices_out"; hl "남의 mDNS 이름만 있으면 교체" 0 1
+printf 'adb-SER1-abc._adb-tls-connect._tcp\toffline\n' > "$T/devices_out"; hl "폰 mDNS 이름이 offline 이면 교체" 0 1
 : > "$T/devices_out"
 echo "fails=$fails"; exit $fails

@@ -10,26 +10,23 @@
 #          T33A_ADDR=192.168.0.4:5555 bash scripts/t33a-revive.sh
 set -u
 ADDR="${T33A_ADDR:-192.168.0.4:5555}"
-PHONE_SERIAL="${T33A_SERIAL:-R3CXA0DKVVV}"
 ADB="${T33A_ADB:-adb}"   # 시험이 가짜 adb 를 넣는 자리
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/phone_serial.sh" || { echo "phone_serial.sh 를 못 읽음 — 폰 확인 불가, 아무것도 보내지 않음" >&2; exit 2; }; [ -n "${PHONE_SERIAL:-}" ] || { echo "폰 시리얼 기본값 없음 — 아무것도 보내지 않음" >&2; exit 2; }   # PHONE_SERIAL·serial_of·drop_if_new
 a() { "$ADB" -s "$ADDR" "$@"; }
 
 echo "── T33A revive → $ADDR"
 
 # 1. 연결 (adbd가 5555 listen 중이어야 성공 — 아니면 폰서 무선디버깅 1회 토글 필요)
-if ! "$ADB" connect "$ADDR" 2>&1 | grep -qiE "connected|already"; then
+CONN=$("$ADB" connect "$ADDR" 2>&1)
+if ! printf '%s' "$CONN" | grep -qiE "connected|already"; then
   echo "❌ adb connect 실패 — 폰 [개발자옵션 → 무선 디버깅] OFF→ON 1회 토글 후 재실행"
   exit 1
 fi
 sleep 1
 a get-state >/dev/null 2>&1 || { echo "❌ device offline — 폰서 '이 컴퓨터 허용' 탭 후 재실행"; exit 1; }
-# 공유기 예약이 사라지면 이 주소가 남의 기기일 수 있다 — 시리얼이 맞을 때만 명령을 보낸다(#16). 막 붙은 직후의 빈 응답은 다시 묻는다
-for i in 1 2 3; do
-  SER=$(a shell getprop ro.serialno 2>/dev/null | tr -d '\r\n ')
-  [ -n "$SER" ] && break
-  sleep 1
-done
-[ "$SER" = "$PHONE_SERIAL" ] || { echo "❌ $ADDR 는 폰이 아님 — 시리얼 '${SER:-무응답}' (기대 $PHONE_SERIAL). 아무 명령도 보내지 않음"; exit 1; }
+# 공유기 예약이 사라지면 이 주소가 남의 기기일 수 있다 — 시리얼이 맞을 때만 명령을 보낸다(#16). 새로 붙인 남의 연결은 끊는다
+SER=$(serial_of "$ADDR")
+[ "$SER" = "$PHONE_SERIAL" ] || { drop_if_new "$ADDR" "$CONN" "$SER"; echo "❌ $ADDR 는 폰이 아님 — 시리얼 '${SER:-무응답}' (기대 $PHONE_SERIAL). 아무 명령도 보내지 않음"; exit 1; }
 
 # 2. 현재 상태
 ST=$(a shell 'cat /data/local/tmp/t33a.status 2>/dev/null' | tr -d '\r')

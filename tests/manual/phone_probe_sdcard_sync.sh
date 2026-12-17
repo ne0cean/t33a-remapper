@@ -8,14 +8,13 @@
 # Termux uid 실행은 a-team termux_ctrl 통로(/sdcard/Download/termux_ctrl.req → .resp)를 쓴다 — 통로가 바쁘면 중단.
 # 건드리는 파일은 /sdcard/Download/.t33a_probe.* 뿐이고 끝나면 지운다. 사용: bash tests/manual/phone_probe_sdcard_sync.sh [adb 대상]
 set -u
-ADB="${ADB:-adb}"; DEV="${1:-}"; PHONE_SERIAL="${T33A_SERIAL:-R3CXA0DKVVV}"
+ADB="${ADB:-adb}"; DEV="${1:-}"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/phone_serial.sh" || { echo "phone_serial.sh 를 못 읽음 — 폰 확인 불가, 아무것도 보내지 않음" >&2; exit 2; }; [ -n "${PHONE_SERIAL:-}" ] || { echo "폰 시리얼 기본값 없음 — 아무것도 보내지 않음" >&2; exit 2; }   # PHONE_SERIAL·serial_of·find_phone
 # 시리얼이 폰인 연결에만 탐침을 보낸다 — 남의 기기가 먼저 붙어 있어도, 대상을 잘못 줘도(#16). 막 붙은 직후의 빈 응답은 다시 묻는다
-ser() { local s i; for i in 1 2 3; do s=$("$ADB" -s "$1" shell getprop ro.serialno 2>/dev/null | tr -d '\r\n '); [ -n "$s" ] && break; sleep 1; done; echo "$s"; }
 if [ -z "$DEV" ]; then
-  for d in $("$ADB" devices | awk 'NR>1 && $2=="device"{print $1}'); do [ "$(ser "$d")" = "$PHONE_SERIAL" ] && { DEV="$d"; break; }; done
-  [ -n "$DEV" ] || { echo "폰 미연결(시리얼 $PHONE_SERIAL)"; exit 1; }
+  DEV=$(find_phone) || { echo "폰 미연결(시리얼 $PHONE_SERIAL)"; exit 1; }
 else
-  s=$(ser "$DEV"); [ "$s" = "$PHONE_SERIAL" ] || { echo "$DEV 는 폰이 아님(시리얼 '${s:-무응답}', 기대 $PHONE_SERIAL) — 아무것도 보내지 않음"; exit 1; }
+  s=$(serial_of "$DEV"); [ "$s" = "$PHONE_SERIAL" ] || { echo "$DEV 는 폰이 아님(시리얼 '${s:-무응답}', 기대 $PHONE_SERIAL) — 아무것도 보내지 않음"; exit 1; }
 fi
 sh_() { "$ADB" -s "$DEV" shell "$@"; }
 # sh 가 잠든 시간 — termux_ctrl 통로 응답(수 초~십수 초)보다 길어야 교체가 sh 종료 전에 일어난다(8초로는 늦은 회차가 나왔다, 11-21 19:3x)

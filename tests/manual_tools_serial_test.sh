@@ -7,11 +7,14 @@ for f in "$W/t33a.sh" "$W/scripts/t33a-revive.sh"; do
   grep -qF 'ADB="${T33A_ADB:-adb}"' "$f" || { echo "ABORT: $f 가 T33A_ADB 를 쓰지 않음"; exit 2; }
   if grep -vE '^[[:space:]]*(#|echo )' "$f" | grep -nE '(^|[^A-Za-z_"$:.-])adb [a-z-]|/adb'; then echo "ABORT: $f 에 adb 직접 호출이 남음"; exit 2; fi
 done
+# 공용 파일도 같은 규칙 — 여기 맨 adb 가 들어오면 가짜를 우회해 진짜 폰에 닿는다(#23)
+L="$W/scripts/phone_serial.sh"
+if [ -f "$L" ] && grep -vE '^[[:space:]]*(#|echo )' "$L" | grep -nE '(^|[^A-Za-z_"$:.-])adb [a-z-]|/adb'; then echo "ABORT: $L 에 adb 직접 호출이 남음"; exit 2; fi
 cat > "$T/fakeadb" <<EOF
 #!/bin/bash
 echo "\$*" >> "$T/calls"
 case "\$*" in
-  connect*) echo "connected to \$2" ;;
+  connect*) if [ -f "$T/already" ]; then echo "already connected to \$2"; else echo "connected to \$2"; fi ;;
   *"getprop ro.serialno") if [ "\$(head -1 "$T/serial")" = - ]; then sed 1d "$T/serial" > "$T/serial2"; mv "$T/serial2" "$T/serial"; else cat "$T/serial"; fi ;;
   *"t33a_remap status") echo "Running (PID 1)" ;;
   *relay_hb*) echo 1 ;;
@@ -37,4 +40,28 @@ t "revive: 막 붙은 직후 두 번 무응답 뒤 맞으면 실행" $'-\n-\nSER
 t "revive: 시리얼이 맞으면 실행"  SER1   0 "$W/scripts/t33a-revive.sh"
 t "revive: 다른 기기면 명령 0건"  OTHER9 1 "$W/scripts/t33a-revive.sh"
 t "revive: 무응답이면 명령 0건"   ""     1 "$W/scripts/t33a-revive.sh"
+# 거부한 연결 정리: 이 도구가 새로 붙인 남의 연결은 끊고, 원래 있던 연결(다른 작업이 쓰는 중일 수 있음)은 둔다
+d() { # 이름 serial already(1=이미 붙어 있던 연결) 끊어야하나(1/0) 명령...
+  local name="$1" got=0 want="$4"; printf '%s' "$2" > "$T/serial"; rm -f "$T/already"; [ "$3" = 1 ] && : > "$T/already"; shift 4; : > "$T/calls"
+  bash "$@" >/dev/null 2>&1; grep -q '^disconnect' "$T/calls" && got=1
+  if [ "$got" = "$want" ]; then echo "PASS $name"; else echo "FAIL $name (끊음=$got)"; fails=$((fails+1)); fi
+}
+d "t33a.sh: 새로 붙인 남의 연결은 끊음"      OTHER9 0 1 "$W/t33a.sh" status
+d "t33a.sh: 원래 있던 남의 연결은 둠"        OTHER9 1 0 "$W/t33a.sh" status
+d "t33a.sh: 폰이면 안 끊음"                  SER1   0 0 "$W/t33a.sh" status
+d "t33a.sh: 새 연결이 무응답이면 안 끊음"   ""     0 0 "$W/t33a.sh" status
+d "revive: 새 연결이 무응답이면 안 끊음"    ""     0 0 "$W/scripts/t33a-revive.sh"
+d "revive: 새로 붙인 남의 연결은 끊음"       OTHER9 0 1 "$W/scripts/t33a-revive.sh"
+d "revive: 원래 있던 남의 연결은 둠"         OTHER9 1 0 "$W/scripts/t33a-revive.sh"
+d "revive: 폰이면 안 끊음"                   SER1   0 0 "$W/scripts/t33a-revive.sh"
+rm -f "$T/already"
+# 공용 phone_serial.sh 를 못 찾는 실행(링크·단독 사본)은 시리얼이 둘 다 빈 값이라 "일치"가 될 수 있다 — 명령 0건으로 멈춰야 한다(#23 적대 HIGH)
+mkdir -p "$T/lone/scripts"; ln -sf "$W/t33a.sh" "$T/lone/t33a"; cp "$W/scripts/t33a-revive.sh" "$W/scripts/t33a_add_mapping.sh" "$T/lone/scripts/"
+for c in "$T/lone/t33a status" "$T/lone/scripts/t33a-revive.sh" "$T/lone/scripts/t33a_add_mapping.sh"; do
+  printf '%s' OTHER9 > "$T/serial"; : > "$T/calls"
+  # shellcheck disable=SC2086
+  bash $c >/dev/null 2>&1 </dev/null; rc=$?
+  n=$(grep -cE '^(-s |shell|push|tcpip|connect|disconnect)' "$T/calls")
+  if [ "$rc" != 0 ] && [ "$n" = 0 ]; then echo "PASS 공용 파일 없이 실행하면 멈춤: ${c##*/}"; else echo "FAIL 공용 파일 없이 실행: ${c##*/} (rc=$rc 명령 ${n}건)"; fails=$((fails+1)); fi
+done
 echo "fails=$fails"; exit $fails

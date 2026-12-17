@@ -250,6 +250,18 @@ probe() {
     "$ADB" -s "$1" shell 'NOW=$(date +%s); HB=$(stat -c %Y /data/local/tmp/t33a.relay_hb 2>/dev/null || echo 0); WH=$(stat -c %Y /data/local/tmp/t33a.heartbeat 2>/dev/null || echo 0); RP=$(cat /data/local/tmp/t33a_relay.pid 2>/dev/null); [ -z "$RP" ] && RP=0; case "$RP" in *[!0-9]*) RP=0 ;; esac; RELAY=0; if [ "$RP" -gt 0 ] && [ -d /proc/$RP ]; then tr "\0" " " < /proc/$RP/cmdline 2>/dev/null | grep -q t33a_relay && RELAY=1; fi; echo "AGE=$((NOW-HB)) WHB=$((NOW-WH)) REMAP=$(pidof t33a_remap | wc -w) RELAY=$RELAY PORT=$(getprop service.adb.tcp.port) WIFI=$(settings get global adb_wifi_enabled 2>/dev/null | tr -cd "0-9") ST=$(cat /data/local/tmp/t33a.status 2>/dev/null | tr -cd "A-Za-z:_") OK=1"' 2>/dev/null | tr -d '\r'
 }
 
+# adb tcpip 직후 adbd 가 다시 뜨는 동안 시리얼 응답이 비면 ensure_device 가 빈 값을 낸다 — 그대로 두면 끊긴 옛 주소로
+# probe 해 "복구 실패" 알림이 한 번 잘못 뜬다(#16). 3초 간격으로 3번까지 다시 찾는다. 끝내 없으면 rc=1(옛 값 유지).
+refind_device() {
+    local nd i
+    for i in 1 2 3; do
+        nd=$(ensure_device)
+        [ -n "$nd" ] && { echo "$nd"; return 0; }
+        [ "$i" -lt 3 ] && sleep 3
+    done
+    return 1
+}
+
 # 붙어 있는 동안 레버를 켜 둔다. 건강할 때 호출한다 — 고장난 뒤가 아니라.
 # ① adb_wifi_enabled(무선 디버깅): 이 맥이 5555 세션으로 붙어 있지 않을 때(재부팅 뒤 5555 닫힘·TLS 로만 붙음)만 켠다
 #    (2026-10-14 의장 결정, v7). 폰 relay는 지정 Wi-Fi에서 자동 켜기만 하며, 종료는 Android와 사용자 설정에 맡긴다.
@@ -285,7 +297,7 @@ keep_levers() {
     "$ADB" -s "$dev" tcpip 5555 >/dev/null 2>&1
     sleep 5
     "$ADB" connect "$PHONE_IP:5555" >/dev/null 2>&1
-    nd=$(ensure_device); [ -n "$nd" ] && dev="$nd"
+    nd=$(refind_device) && dev="$nd"
 
     # adbd 재시작이 relay 를 죽였는지 *확인하고* 대응한다. 무조건 재기동하면
     # "tcpip 는 항상 relay 를 죽인다"는 전제가 어긋나는 날 멀쩡한 relay 를
@@ -327,7 +339,11 @@ heal_adb_server() {
     nc -z -G 2 "$PHONE_IP" 5555 >/dev/null 2>&1 || return 1        # 폰이 정말 없음
     # adb 가 그 주소에 붙어 있으면 막힌 서버가 아니다 — 신원 확인에 무응답(대용량 전송 중)이거나 남의 기기라 안 쓴 것(#16).
     # 여기서 kill-server 하면 그 전송이 끊긴다.
-    "$ADB" devices 2>/dev/null | awk -v ip="$PHONE_IP:" '$2=="device" && index($1,ip)==1 {f=1} END {exit !f}' && return 1
+    # 학습 주소(DHCP 로 옮겨 간 폰)·무선 디버깅 mDNS 이름(adb-<시리얼>-…)으로 붙은 연결도 같다 — 그쪽 전송도 끊지 않는다
+    local learned=""
+    { [ -r "$LAN_IP_FILE" ] && read -r learned < "$LAN_IP_FILE" && is_lan_ip "$learned"; } || learned=""
+    "$ADB" devices 2>/dev/null | awk -v ip="$PHONE_IP:" -v lip="${learned:+$learned:}" -v mdns="adb-$PHONE_SERIAL-" \
+        '$2=="device" && (index($1,ip)==1 || (lip!="" && index($1,lip)==1) || index($1,mdns)==1) {f=1} END {exit !f}' && return 1
     # 에이전트가 없으면 교체할 대상이 없다 — kill-server 는 공용 서버만 죽이고
     # 같은 막힌 형태로 되살아난다(리뷰 HIGH). 미설치 상태에선 아무것도 안 한다.
     if ! apid=$(agent_pid); then
@@ -425,7 +441,7 @@ while true; do
         log "[$DEV] 결과: $("$ADB" -s "$DEV" tcpip 5555 2>&1)"
         sleep 5
         "$ADB" connect "$PHONE_IP:5555" >/dev/null 2>&1
-        NEW=$(ensure_device); [ -n "$NEW" ] && DEV="$NEW"
+        NEW=$(refind_device) && DEV="$NEW"
         P=$(probe "$DEV")
     fi
 
