@@ -9,7 +9,7 @@
 # 건드리는 파일은 /sdcard/Download/.t33a_probe.* 뿐이고 끝나면 지운다. 사용: bash tests/manual/phone_probe_sdcard_sync.sh [adb 대상]
 set -u
 ADB="${ADB:-adb}"; DEV="${1:-}"
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/phone_serial.sh"   # PHONE_SERIAL·serial_of·find_phone
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/phone_serial.sh" || { echo "phone_serial.sh 를 못 읽음 — 폰 확인 불가, 아무것도 보내지 않음" >&2; exit 2; }; [ -n "${PHONE_SERIAL:-}" ] || { echo "폰 시리얼 기본값 없음 — 아무것도 보내지 않음" >&2; exit 2; }   # PHONE_SERIAL·serial_of·find_phone
 # 시리얼이 폰인 연결에만 탐침을 보낸다 — 남의 기기가 먼저 붙어 있어도, 대상을 잘못 줘도(#16). 막 붙은 직후의 빈 응답은 다시 묻는다
 if [ -z "$DEV" ]; then
   DEV=$(find_phone) || { echo "폰 미연결(시리얼 $PHONE_SERIAL)"; exit 1; }

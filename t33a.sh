@@ -14,7 +14,7 @@ CONF="$SCRIPT_DIR/t33a.conf"
 REMOTE_CONF="/data/local/tmp/t33a.conf"
 WATCHDOG_SCRIPT="/data/data/com.termux/files/home/t33a-remapper/scripts/t33a_watchdog.sh"
 
-. "$SCRIPT_DIR/scripts/phone_serial.sh"   # PHONE_SERIAL·serial_of·find_phone·drop_if_new
+. "$SCRIPT_DIR/scripts/phone_serial.sh" || { echo "phone_serial.sh 를 못 읽음 — 폰 확인 불가, 아무것도 보내지 않음" >&2; exit 2; }; [ -n "${PHONE_SERIAL:-}" ] || { echo "폰 시리얼 기본값 없음 — 아무것도 보내지 않음" >&2; exit 2; }   # PHONE_SERIAL·serial_of·find_phone·drop_if_new
 
 connect() {
     local out s

@@ -11,7 +11,7 @@
 set -u
 ADDR="${T33A_ADDR:-192.168.0.4:5555}"
 ADB="${T33A_ADB:-adb}"   # 시험이 가짜 adb 를 넣는 자리
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/phone_serial.sh"   # PHONE_SERIAL·serial_of·drop_if_new
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/phone_serial.sh" || { echo "phone_serial.sh 를 못 읽음 — 폰 확인 불가, 아무것도 보내지 않음" >&2; exit 2; }; [ -n "${PHONE_SERIAL:-}" ] || { echo "폰 시리얼 기본값 없음 — 아무것도 보내지 않음" >&2; exit 2; }   # PHONE_SERIAL·serial_of·drop_if_new
 a() { "$ADB" -s "$ADDR" "$@"; }
 
 echo "── T33A revive → $ADDR"

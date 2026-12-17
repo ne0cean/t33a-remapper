@@ -50,4 +50,13 @@ d "revive: 새로 붙인 남의 연결은 끊음"       OTHER9 0 1 "$W/scripts/t
 d "revive: 원래 있던 남의 연결은 둠"         OTHER9 1 0 "$W/scripts/t33a-revive.sh"
 d "revive: 폰이면 안 끊음"                   SER1   0 0 "$W/scripts/t33a-revive.sh"
 rm -f "$T/already"
+# 공용 phone_serial.sh 를 못 찾는 실행(링크·단독 사본)은 시리얼이 둘 다 빈 값이라 "일치"가 될 수 있다 — 명령 0건으로 멈춰야 한다(#23 적대 HIGH)
+mkdir -p "$T/lone/scripts"; ln -sf "$W/t33a.sh" "$T/lone/t33a"; cp "$W/scripts/t33a-revive.sh" "$W/scripts/t33a_add_mapping.sh" "$T/lone/scripts/"
+for c in "$T/lone/t33a status" "$T/lone/scripts/t33a-revive.sh" "$T/lone/scripts/t33a_add_mapping.sh"; do
+  printf '%s' OTHER9 > "$T/serial"; : > "$T/calls"
+  # shellcheck disable=SC2086
+  bash $c >/dev/null 2>&1 </dev/null; rc=$?
+  n=$(grep -cE '^(-s |shell|push|tcpip|connect|disconnect)' "$T/calls")
+  if [ "$rc" != 0 ] && [ "$n" = 0 ]; then echo "PASS 공용 파일 없이 실행하면 멈춤: ${c##*/}"; else echo "FAIL 공용 파일 없이 실행: ${c##*/} (rc=$rc 명령 ${n}건)"; fails=$((fails+1)); fi
+done
 echo "fails=$fails"; exit $fails

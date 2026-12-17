@@ -17,7 +17,7 @@ serial_of() {
 find_phone() {
     local d
     for d in $("$ADB" devices 2>/dev/null | awk 'NR>1 && $2=="device"{print $1}'); do
-        [ "$(serial_of "$d")" = "$PHONE_SERIAL" ] && { printf '%s\n' "$d"; return 0; }
+        [ -n "$PHONE_SERIAL" ] && [ "$(serial_of "$d")" = "$PHONE_SERIAL" ] && { printf '%s\n' "$d"; return 0; }
     done
     return 1
 }
