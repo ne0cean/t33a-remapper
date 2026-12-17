@@ -11,7 +11,7 @@ cat > "$T/fakeadb" <<EOF
 #!/bin/bash
 echo "\$*" >> "$T/calls"
 case "\$*" in
-  connect*) echo "connected to \$2" ;;
+  connect*) if [ -f "$T/already" ]; then echo "already connected to \$2"; else echo "connected to \$2"; fi ;;
   *"getprop ro.serialno") if [ "\$(head -1 "$T/serial")" = - ]; then sed 1d "$T/serial" > "$T/serial2"; mv "$T/serial2" "$T/serial"; else cat "$T/serial"; fi ;;
   *"t33a_remap status") echo "Running (PID 1)" ;;
   *relay_hb*) echo 1 ;;
@@ -37,4 +37,17 @@ t "revive: 막 붙은 직후 두 번 무응답 뒤 맞으면 실행" $'-\n-\nSER
 t "revive: 시리얼이 맞으면 실행"  SER1   0 "$W/scripts/t33a-revive.sh"
 t "revive: 다른 기기면 명령 0건"  OTHER9 1 "$W/scripts/t33a-revive.sh"
 t "revive: 무응답이면 명령 0건"   ""     1 "$W/scripts/t33a-revive.sh"
+# 거부한 연결 정리: 이 도구가 새로 붙인 남의 연결은 끊고, 원래 있던 연결(다른 작업이 쓰는 중일 수 있음)은 둔다
+d() { # 이름 serial already(1=이미 붙어 있던 연결) 끊어야하나(1/0) 명령...
+  local name="$1" got=0 want="$4"; printf '%s' "$2" > "$T/serial"; rm -f "$T/already"; [ "$3" = 1 ] && : > "$T/already"; shift 4; : > "$T/calls"
+  bash "$@" >/dev/null 2>&1; grep -q '^disconnect' "$T/calls" && got=1
+  if [ "$got" = "$want" ]; then echo "PASS $name"; else echo "FAIL $name (끊음=$got)"; fails=$((fails+1)); fi
+}
+d "t33a.sh: 새로 붙인 남의 연결은 끊음"      OTHER9 0 1 "$W/t33a.sh" status
+d "t33a.sh: 원래 있던 남의 연결은 둠"        OTHER9 1 0 "$W/t33a.sh" status
+d "t33a.sh: 폰이면 안 끊음"                  SER1   0 0 "$W/t33a.sh" status
+d "revive: 새로 붙인 남의 연결은 끊음"       OTHER9 0 1 "$W/scripts/t33a-revive.sh"
+d "revive: 원래 있던 남의 연결은 둠"         OTHER9 1 0 "$W/scripts/t33a-revive.sh"
+d "revive: 폰이면 안 끊음"                   SER1   0 0 "$W/scripts/t33a-revive.sh"
+rm -f "$T/already"
 echo "fails=$fails"; exit $fails

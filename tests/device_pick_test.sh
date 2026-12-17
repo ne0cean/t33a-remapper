@@ -32,12 +32,15 @@ export T33A_SERIAL=SER1 T33A_ADB="$T/fakeadb" T33A_GIT="$T/fakegit"
 fails=0
 ok() { echo "PASS $1"; }
 no() { echo "FAIL $1"; fails=$((fails+1)); }
-run() { printf '%b' "$1" > "$T/devs"; : > "$T/calls"; shift; "$@" >/dev/null 2>&1; }
+run() { local rc; printf '%b' "$1" > "$T/devs"; : > "$T/calls"; shift; "$@" >/dev/null 2>&1; rc=$?; chk_bare "${*: -1}"; return $rc; }
 # 명령(시리얼 질의 제외)이 간 연결 이름들
 sent_to() { grep -E '^-s ' "$T/calls" | grep -vE 'getprop ro.serialno$' | awk '{print $2}' | sort -u | tr '\n' ' '; }
+# -s 없이 나간 기기 명령(진짜 adb 에선 기기 하나면 그 기기로 간다) — 어느 경우든 0건이어야 한다
+bare() { grep -cE '^(shell|push|pull|tcpip|install|reboot)( |$)' "$T/calls"; }
+chk_bare() { [ "$(bare)" = 0 ] || no "$1: -s 없는 기기 명령 $(bare)건"; }
 
 run 'other1 OTHER9\nphone1 SER1\n' bash "$W/t33a.sh" push
-grep -qx 'git push origin main' "$T/calls" || no "push: 가짜 git 이 불림"
+grep -qxF "git -C $W push origin main" "$T/calls" && ok "push: 부른 폴더가 아니라 이 레포를 올림" || no "push: git -C <레포> push (기록: $(grep '^git' "$T/calls"))"
 [ "$(sent_to)" = "phone1 " ] && grep -q '^-s phone1 shell echo update' "$T/calls" && ok "push: 남의 기기가 먼저 있어도 폰에만 트리거" || no "push: 폰에만 트리거 (보낸 곳: $(sent_to))"
 run 'other1 OTHER9\n' bash "$W/t33a.sh" push
 [ -z "$(sent_to)" ] && ok "push: 남의 기기뿐이면 트리거 0건" || no "push: 남의 기기뿐 (보낸 곳: $(sent_to))"
